@@ -149,6 +149,7 @@ function pbBlock(get, src, family) {
     loadBullet: n('LoadBullet'), maxBullet: n('MaxBullet'),
     fireBulletCount: n('FireBulletCount'), fireDecBulletCount: n('FireDecBulletCount'),
     autoFireCount: n('AutoFireCount'), autoFireDelay: n('AutoFireDelay'),
+    classMeta: typeof get('ClassMeta') === 'string' ? get('ClassMeta') : undefined, // the client class the weapon is built as
     triggerType: n('_TriggerType'), fireType: n('_FireType'), zoomType: n('_ZoomType'),
     extType: typeof get('ExtType') === 'string' ? get('ExtType') : undefined,
     // grenade-warning badge of CHud 0x7443c0: 'DefaultGrenade' (slots 0-7) or 'C5' (slots 8-15); empty = no warning
