@@ -57,15 +57,20 @@ const MAX_TEX = 512;
 const JOBS = Number(process.env.PB_JOBS) || Math.min(4, os.availableParallelism());
 const rj = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 
+const NOTE = 'Head accessories of the PB 2017 client per character family. entries[key].files[family] = GLB (AxisRotate > HelmetDummy > meshes), attached at the chara HelmetPointDummy. replacesHelmet = beret / hat / helmet (drawn instead of the default helmet); masks are worn under it. charas[id].helmet = the default helmet entry, null = costume with its own head (none). items = server itemId -> entry ([INFERIDO] 3.123 key <-> 2017 name match). [INFERIDO] parts-built charas of another client (V3.24) take the family of the character their item name starts with (AcidPol = SWAT_Male, KeenEyes = SWAT_Female, RedBulls = REBEL_Male, Tarantula = REBEL_Female) and no default helmet (their parts give the head).';
+
 export const FAMILIES = ['SWAT_Male', 'SWAT_Female', 'REBEL_Male', 'REBEL_Female', 'ViperRed', 'D-Fox', 'Leopard', 'Hide', 'Bella', 'Chou'];
 
-/** chars/index.json entry -> accessory family (+ the pack suffix of a variant, for its own helmet). [INFERIDO] by pack name */
+/** chars/index.json entry -> accessory family (+ the pack suffix of a variant, for its own helmet). [INFERIDO] by pack name; a
+ * parts-built character (V3.24, no pack) by its item name's character, the one whose head the Equip packs fit
+ * (AcidPol = SWAT_Male, KeenEyes = SWAT_Female, RedBulls = REBEL_Male, Tarantula = REBEL_Female, the Cross base charas' names) */
 export function familyOf(c) {
   const x = String(c.pack ?? c.name).replace(/^Chara_/, '').replace(/\.i3Pack$/i, '');
   const pick = [
     [/^SWAT_Male/i, 'SWAT_Male'], [/^SWAT_Female/i, 'SWAT_Female'], [/^REBEL_ViperRed|^REBEL_Female\(ViperRed/i, 'ViperRed'],
     [/^REBEL_Male/i, 'REBEL_Male'], [/^REBEL_Female|^REBEL_Soccer/i, 'REBEL_Female'], [/^D-Fox/i, 'D-Fox'], [/^Leopard/i, 'Leopard'],
     [/^Hide/i, 'Hide'], [/^Bella/i, 'Bella'], [/^Chou/i, 'Chou'],
+    [/^AcidPol/i, 'SWAT_Male'], [/^KeenEyes/i, 'SWAT_Female'], [/^RedBulls/i, 'REBEL_Male'], [/^Tarantula/i, 'REBEL_Female'], [/^ViperRed/i, 'ViperRed'], [/^D_Fox/i, 'D-Fox'],
   ].find(([re]) => re.test(x));
   return { family: pick?.[1] ?? null, variant: x };
 }
@@ -323,11 +328,18 @@ async function main() {
   const args = process.argv.slice(2);
   const chars = rj(path.join(ASSETS, 'chars/index.json')).chars;
   const costumes = costumeCharas(chars, rj(path.join(ASSETS, baseClient('cross'), 'config/character.json')));
+  // [INFERIDO] another client's character (V3.24 parts) keeps the head its parts give it: no default helmet, as a costume
+  // (the helmets come from Cross Equip packs: a chara of another client is own-head whatever client is the base)
+  const ownHead = (c) => costumes.has(c.id) || (c.client ?? 'cross') !== 'cross';
   if (args.includes('--charas')) {
     const file = path.join(OUT, 'index.json'), index = rj(file);
     for (const id of costumes) if (index.charas[id]) index.charas[id].helmet = null;
+    // charas exported after the headgear: an own-head one needs no GLB of its own, only its family
+    const added = chars.filter((c) => !index.charas[c.id] && ownHead(c) && familyOf(c).family);
+    for (const c of added) index.charas[c.id] = { family: familyOf(c).family, helmet: null };
+    index.note = NOTE;
     fs.writeFileSync(file, JSON.stringify(index, null, 1));
-    console.log(`costume charas (no default helmet): ${[...costumes].join(', ')} -> ${rel(file)}`);
+    console.log(`costume charas (no default helmet): ${[...costumes].join(', ')}; ${added.length} charas added -> ${rel(file)}`);
     return;
   }
   const e17 = rj(pefDir('br', 'Equipment.json')).Equipment;
@@ -351,7 +363,7 @@ async function main() {
     const { family, variant } = familyOf(c);
     if (!family) continue;
     const suffix = variant.replace(/^(SWAT_Male|SWAT_Female|REBEL_Male|REBEL_Female|REBEL_ViperRed|REBEL|D-Fox|Leopard|Hide|Bella|Chou)_?/i, '').replace(/[()]/g, '').replace(/_+$/, '');
-    const helmet = costumes.has(c.id) ? null : 'helmet_default';
+    const helmet = ownHead(c) ? null : 'helmet_default';
     let helmetKey = null;
     if (suffix && helmet) {
       const names = [`${variant.replace(/^REBEL_/, '')}_Helmet.I3S`, `${family}_${suffix}_Helmet.I3S`, `${family}_Helmet_${suffix}.I3S`];
@@ -383,7 +395,7 @@ async function main() {
   for (const { id, key, m } of itemRows) if (Object.keys(entries[key].files).length) items[id] = { key, slot: m.slot, name3: m.name3 };
   const index = {
     generated: new Date().toISOString(), tool: 'web-poc/tools/export-headgear.mjs', sold: sold.source,
-    note: 'Head accessories of the PB 2017 client per character family. entries[key].files[family] = GLB (AxisRotate > HelmetDummy > meshes), attached at the chara HelmetPointDummy. replacesHelmet = beret / hat / helmet (drawn instead of the default helmet); masks are worn under it. charas[id].helmet = the default helmet entry, null = costume with its own head (none). items = server itemId -> entry ([INFERIDO] 3.123 key <-> 2017 name match).',
+    note: NOTE,
     attach: 'HelmetPointDummy', charas, entries, items,
   };
   fs.mkdirSync(OUT, { recursive: true });
