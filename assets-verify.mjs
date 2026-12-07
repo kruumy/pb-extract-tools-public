@@ -60,4 +60,6 @@ if (fs.existsSync(path.join(base, "chars")) || fs.existsSync(path.join(base, "we
   for (const x of lost.slice(0, 20)) console.log(`  SUMIU: ${x}`);
 }
 console.log(fail ? `FALHOU: ${fail} regressoes` : 'ok');
+// --clean (export all): a passing check leaves nothing to restore, so the snapshot it read goes; a failing one stays for --restore
+if (!fail && bi < 0 && process.argv.includes('--clean')) { fs.rmSync(base, { recursive: true, force: true }); console.log(`snapshot apagado: ${base}`); }
 process.exit(fail ? 1 : 0);

@@ -18,7 +18,7 @@
 // totalTexCnt). NOT the 2017 minfo (no RealMapScale / RealBakedSize): the world -> minimap transform must come from the
 // Cross exe (CBattleHUD_MiniMap, RE group), not from a value in this file. Airport and Kickpoint have 0 files in the
 // Cross packs: reported as missing.
-import { assetPath, baseClient, clientPath, pefDir, rel } from '../lib/paths.mjs';
+import { assetPath, baseClient, clientPath, packSources, pefDir, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
@@ -124,10 +124,18 @@ for (const [pack, re] of SHEET_PACKS) {
   console.log(`kill icons: ${pages.filter(Boolean).length} pages, ${Object.keys(ord).length} weapons`);
 }
 
+// <Map><suffix>.i3Pack of every content client, the first client (Cross) winning a map both have: [{ map, f, file }]
+function mapPacks(re) {
+  const out = new Map();
+  for (const { dir } of packSources()) for (const f of fs.readdirSync(dir).filter((n) => re.test(n))) {
+    const map = f.replace(re, '');
+    if (!out.has(map.toLowerCase())) out.set(map.toLowerCase(), { map, f, file: path.join(dir, f) });
+  }
+  return [...out.values()].sort((a, b) => a.map.localeCompare(b.map));
+}
+
 // ---- minimaps: <Map>_TabMinimap.i3Pack holds tab_mini_<Map>.i3i + info_<Map>.txt (the Cross name; 2017 uses minfo_)
-for (const f of fs.readdirSync(PACK).filter((n) => /_TabMinimap\.i3Pack$/i.test(n)).sort()) {
-  const map = f.replace(/_TabMinimap\.i3Pack$/i, '');
-  const file = path.join(PACK, f);
+for (const { map, f, file } of mapPacks(/_TabMinimap\.i3Pack$/i)) {
   const files = unpackTo(file);
   const low = (p) => p.name.toLowerCase();
   const mini = files.find((p) => /^tab_mini_.*\.i3i$/.test(low(p)) && !/_text\.i3i$/.test(low(p)));
@@ -156,9 +164,7 @@ for (const f of fs.readdirSync(PACK).filter((n) => /_TabMinimap\.i3Pack$/i.test(
 // here, the client has the level bounds. Extra floors (mini_<map>_%02d, AdditionalImgCnt) are not exported yet.
 fs.mkdirSync(path.join(OUT, 'radar'), { recursive: true });
 index.radar = {};
-for (const f of fs.readdirSync(PACK).filter((n) => /_SubData\.i3Pack$/i.test(n)).sort()) {
-  const map = f.replace(/_SubData\.i3Pack$/i, '');
-  const file = path.join(PACK, f);
+for (const { map, f, file } of mapPacks(/_SubData\.i3Pack$/i)) {
   let files;
   try { files = unpackTo(file); } catch (e) { index.radar[map] = { status: 'missing', note: `${f}: ${e.message}` }; console.log(`radar ${map}: ${e.message}`); continue; }
   const low = (p) => p.name.toLowerCase();

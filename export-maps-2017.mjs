@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Batch export of every playable map of PBCross (Clients/PBCross/Pack, the only map client) + maps/index.json.
+// Batch export of every playable map of the content clients + maps/index.json. Cross is the base: a map Cross has comes from
+// Cross; the other clients (lib/paths.mjs CONTENT_CLIENTS) add only the maps it lacks. A client that is not there adds nothing.
 //
-//   node web-poc/tools/export-maps-2017.mjs [Map ...] [--index-only] [--client cross] [--jobs N]
+//   node export-maps-2017.mjs [Map ...] [--index-only] [--client <key>] [--jobs N]   (--client: that client's maps only)
 //
 // Maps run N at a time (--jobs N, else PB_JOBS, else min(4, cores)): one child process per map (--one <Map>), since
 // each map writes only its own folder. Output is the same for any N.
@@ -15,14 +16,14 @@
 // <dir> is the map name lowercased.
 // No fallback to other clients: the collision is <Map>_Col.i3Pack (not <Map>_Col_Hero.i3Pack, the hero mode variant).
 //
-// index.json: one entry per folder in maps/ (source cross):
+// index.json: one entry per folder in maps/ (source = the client key it came from):
 //   { id, pack, mapId, mapIdSource, name, nameEn, source, tris, bounds, respawns, teams, respawnSource }
 // mapId = server room map id (server/binary/Debug/Data/Maps/Matches.xml, MapStructure.xml, or the
 // 2017 Stage.pef StageUID when neither lists it). name = PT-BR stage name from the Cross client
 // (String.i3Pack -> Stage_Brazil.txt, IIA2-ciphered UTF-16LE: the key is recovered
 // from the zero high bytes of the ASCII text, see loadStageNames).
 
-import { assetPath, baseClient, clientPath } from './lib/paths.mjs';
+import { assetPath, packFile, packSources, packSourceWith } from './lib/paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,7 +34,6 @@ import { parsePack } from './i3pack/unpack.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SELF = fileURLToPath(import.meta.url);
-const PACK = clientPath(baseClient('cross'), 'Pack');
 const MAPS = assetPath('maps');
 const DEFAULT_JOBS = Math.min(4, os.availableParallelism());
 
@@ -58,18 +58,27 @@ const MAP_IDS = {
   SlumArea: [79, 'U'], New_Library: [80, 'S'], FatalZone: [83, 'U'], MarineWave: [84, 'S'], StillRaid: [85, 'S'],
   BrokenAlley: [88, 'M'], Provence: [91, 'M'], Mihawk: [93, 'S'], Ampera: [95, 'U'], S_TwoTowers: [96, 'M'],
   Hardrock: [49, 'S'],
+  // maps Cross lacks: the server's id where its map table names the map (Cemetery, New_Crackdown, Octagon: V3.24 numbers them
+  // 68 / 72 / 75), else the V3.24 Stage.pef StageUID
+  Cemetery: [109, 'M'], New_Crackdown: [106, 'M'], Octagon: [107, 'M'],
+  A_Blowcity: [102, 'V'], BankHall: [89, 'V'], BioLab: [87, 'V'], DesertCanyon: [94, 'V'], DrainTunnel: [108, 'V'],
+  F_Uptown: [100, 'V'], FortSantiago: [98, 'V'], Giran: [50, 'V'], Holiday: [40, 'V'], Infection_Airport: [101, 'V'], Junkyard: [105, 'V'],
+  Khaosarn: [103, 'V'], M_Bridge: [92, 'V'], New_Downtown2: [73, 'V'], OldDock: [86, 'V'],
+  Roadside: [99, 'V'], Spaceport: [104, 'V'], ThaiStadium: [97, 'V'], XinyiPlaza: [82, 'V'],
   // no server data lists these: ids picked from the unused range below 192 (the random-map bitmask). DeadTown has no
   // lighting and no radar: the client plays it with the fallback light and no minimap (pbLighting.ts NO_LIGHTING)
   AngkorRuins: [150, 'R'], BlackMamba: [151, 'R'], GhostTown: [152, 'R'], RothenVillage: [153, 'R'], Giran2: [154, 'R'], DeadTown: [155, 'R'],
 };
-const ID_SRC = { M: 'Matches.xml', S: 'MapStructure.xml', U: 'Stage.pef StageUID', R: '[RECRIADO] unused id' };
+const ID_SRC = { M: 'Matches.xml', S: 'MapStructure.xml', U: 'Stage.pef StageUID', V: 'V3.24 Stage.pef StageUID', R: '[RECRIADO] unused id' };
 // Stage_Brazil.txt keys that differ from the pack name
 const STAGE_KEY = { Luxville: 'LuxVille', SafeHouse: 'Safehouse', Shoppingcenter: 'ShoppingCenter', Rothenvillage: 'RothenVillage' };
 
 // ---- PT-BR stage names ------------------------------------------------------------------
 // PBCross String.i3Pack / Stage_Brazil.txt is plain UTF-16LE (BOM FF FE), not IIA-ciphered.
 function loadStageNames() {
-  const d = fs.readFileSync(path.join(PACK, 'String.i3Pack'));
+  const src = packSourceWith('String.i3Pack');
+  if (!src) return {};
+  const d = fs.readFileSync(packFile(src.dir, 'String.i3Pack'));
   const f = parsePack(d).nodes.flatMap((n) => n.files || []).find((x) => /^Stage_Brazil\.txt$/i.test(x.name));
   if (!f) return {};
   const names = {};
@@ -81,14 +90,23 @@ function loadStageNames() {
 }
 
 // ---- export ---------------------------------------------------------------------------------
-const listMaps = () => fs.readdirSync(PACK)
-  .filter((f) => /_Col\.i3Pack$/i.test(f)).map((f) => f.replace(/_Col\.i3Pack$/i, ''))
-  .filter((m) => fs.existsSync(path.join(PACK, `${m}.i3Pack`))).sort((a, b) => a.localeCompare(b));
+// every map (pack name as its client spells it) of every source, the first source winning a name both have
+function listMaps() {
+  const maps = new Map();
+  for (const { dir } of packSources()) {
+    for (const f of fs.readdirSync(dir)) {
+      const m = f.match(/^(.+)_Col\.i3Pack$/i)?.[1];
+      if (m && !maps.has(m.toLowerCase()) && packFile(dir, `${m}.i3Pack`)) maps.set(m.toLowerCase(), m);
+    }
+  }
+  return [...maps.values()].sort((a, b) => a.localeCompare(b));
+}
+const mapSource = (m) => packSourceWith(`${m}.i3Pack`, `${m}_Col.i3Pack`);
 const dirOf = (m) => m.toLowerCase();
 const COLLISION = path.join(HERE, 'export-collision.mjs');
 
 function exportMap(m) {
-  const dir = dirOf(m);
+  const dir = dirOf(m), PACK = mapSource(m).dir;
   const { summary: s } = exportVisual(m, { packDir: PACK, outRoot: MAPS, dirName: dir, log: () => {} });
   exportVisual(m, { packDir: PACK, outRoot: MAPS, dirName: dir, log: () => {}, sky: true });
   execFileSync(process.execPath, [COLLISION, m, '--pack-dir', PACK, '--out', MAPS, '--name', dir], { stdio: 'pipe' });
@@ -151,12 +169,12 @@ function buildIndex(names) {
     const k = checkDir(dir);
     const idKey = Object.keys(MAP_IDS).find((x) => x.toLowerCase() === pack.toLowerCase());
     const stageKey = STAGE_KEY[pack] || Object.keys(names).find((x) => x.toLowerCase() === pack.toLowerCase()) || pack;
-    const sceneFile = path.join(PACK, `${pack}_Scene.i3Pack`);
+    const src = mapSource(pack), sceneFile = src && packFile(src.dir, `${pack}_Scene.i3Pack`);
     let gins = null;
-    if (fs.existsSync(sceneFile)) { const d = fs.readFileSync(sceneFile), g = d.indexOf('GINS', 0, 'latin1'); if (g >= 0) gins = d.readUInt32LE(g + 4); }
+    if (sceneFile) { const d = fs.readFileSync(sceneFile), g = d.indexOf('GINS', 0, 'latin1'); if (g >= 0) gins = d.readUInt32LE(g + 4); }
     entries.push({
       id: dir, pack, mapId: idKey ? MAP_IDS[idKey][0] : null, mapIdSource: idKey ? ID_SRC[MAP_IDS[idKey][1]] : null,
-      name: names[stageKey] || pack, nameEn: pack, source: 'cross',
+      name: names[stageKey] || pack, nameEn: pack, source: src?.key ?? null,
       tris: k.tris, collisionTris: k.col?.tris ?? null, bounds: k.bounds,
       respawns: k.respawns, teams: k.teams,
       respawnSource: k.col?.respawnSource ? 'generated' : k.respawns ? `GINS v${gins}` : null,
@@ -171,8 +189,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   const flag = (k) => { const i = args.indexOf(k); if (i >= 0) args.splice(i, 1); return i >= 0; };
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
-  const ci = args.indexOf('--client'); // Cross is the only map client: any other key is refused
-  if (ci >= 0) { if (args[ci + 1] !== 'cross') { console.error('maps: --client must be cross'); process.exit(2); } args.splice(ci, 2); }
+  const ci = args.indexOf('--client'); // read by packSources() from process.argv
+  if (ci >= 0) args.splice(ci, 2);
   const indexOnly = flag('--index-only');
   const oneMap = opt('--one'); // the child of exportPool: this map only, in this process
   if (oneMap) {
@@ -202,6 +220,7 @@ async function buildMaps(args, indexOnly, jobs) {
     if (warn) bad++;
     console.log(`${warn ? 'FAIL' : 'ok  '} ${e.id.padEnd(18)} mapId=${String(e.mapId).padEnd(4)} ${e.name.padEnd(22)} tris=${String(e.tris).padEnd(7)} respawns=${e.respawns} (${e.teams.red}r/${e.teams.blue}b, ${e.respawnSource}) inside=${e.check.respawnsInside} colInVis=${e.check.collisionInsideVisual} dMin=${e.check.dMin} dMax=${e.check.dMax}`);
   }
-  console.log(`index.json: ${index.length} maps (source cross), ${bad} problem(s)`);
+  const by = Object.entries(Object.groupBy(index, (e) => e.source)).map(([k, v]) => `${v.length} ${k}`).join(', ');
+  console.log(`index.json: ${index.length} maps (${by}), ${bad} problem(s)`);
   return bad ? 1 : 0;
 }

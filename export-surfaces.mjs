@@ -22,14 +22,14 @@
 // 0x60a950 reads both (src/weapons/penetration.ts). The pack is looked up by collision.json `source` in Clients/<client>/Pack
 // and kept only when its shape list matches collision.json shapes[] (same order / NXS part split as export-collision.mjs).
 
-import { assetPath, baseClient, clientPathOpt } from './lib/paths.mjs';
+import { assetPath, packFile, packSources } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePack, readI3R2Header } from './i3pack/unpack.mjs';
 
-// export-collision.mjs reads the base client Pack (Cross by default). Folder missing: clientPathOpt gives null, the list is empty
-const PACK_DIRS = [clientPathOpt(baseClient('cross'), 'Pack')].filter(Boolean);
+// the content clients' Pack folders, Cross first (the shape list match below picks the one the collision came from)
+const PACK_DIRS = packSources().map((s) => s.dir);
 const argv = process.argv.slice(2);
 const rootAt = argv.indexOf('--maps-root');
 const MAPS_ROOT = rootAt >= 0 ? path.resolve(argv.splice(rootAt, 2)[1]) : assetPath('maps');
@@ -95,8 +95,8 @@ function terrainFor(info) {
   const names = (info.shapes ?? []).map((s) => s.name);
   if (!info.source || !names.length) return null;
   for (const dir of PACK_DIRS) {
-    const file = path.join(dir, info.source);
-    if (!fs.existsSync(file)) continue;
+    const file = packFile(dir, info.source);
+    if (!file) continue;
     let list;
     try { list = packShapeTerrain(fs.readFileSync(file)); } catch { continue; }
     if (list && list.length === names.length && list.every((s, i) => s.name === names[i])) return list.map((s) => s.terrain);

@@ -24,7 +24,8 @@
 //   animations. Items whose _ResName_I3S is a texture-only pack are skins: listed in items[] of the base model and,
 //   with --skins, exported as <skin id>.glb = base geometry + the skin maps (texture_change_Weapon.json mapping).
 
-import { assetPath, baseClient, clientPath, extractedPath, pefDir, rel, oldServerPathOpt, serverPathOpt } from './lib/paths.mjs';
+import { assetPath, baseClient, clientPath, extractedPath, packSources, pefDir, pefDirOf, rel, oldServerPathOpt, serverPathOpt } from './lib/paths.mjs';
+import { contentWeapons } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,10 +39,12 @@ import { createHash } from 'node:crypto';
 import { exportChara, exportWeapon, packTextures } from './export-model.mjs';
 
 const OUT = process.env.PB_OUT_ROOT || assetPath(); // PB_OUT_ROOT: tools/export-model-dds.mjs
-// the one client this export reads (no fallback chain): a missing PBCross folder stops the run in main. cross by default (--client <key>)
+// the base client (cross; --client <key> narrows the run to that one): a missing base Pack folder stops the run in main.
+// CLIENTS = the content clients found (lib/paths.mjs packSources), base first: a pack is taken from the first that has it plain
 const KEY = baseClient('cross');
 const CROSS = { key: KEY, version: KEY === 'cross' ? 'Cross' : KEY, root: clientPath(KEY) };
-const CLIENTS = [{ ...CROSS, pack: path.join(CROSS.root, 'Pack'), chara: path.join(CROSS.root, 'Chara') }];
+const CLIENTS = [{ ...CROSS, pack: path.join(CROSS.root, 'Pack'), chara: path.join(CROSS.root, 'Chara') },
+  ...packSources().filter((s) => s.key !== KEY).map(({ key, dir }) => ({ key, version: key, root: clientPath(key), pack: dir, chara: clientPath(key, 'Chara') }))];
 // server/ only keeps runtime data; the C# sources + binary/Debug live in old/ (the .NET server no longer runs)
 // Server data (itemId, hp: <server>/server/runtime; charaResId: <server>/old) is optional: read when --server is given, else left empty.
 const SERVER = oldServerPathOpt() ?? '(none)';
@@ -97,6 +100,15 @@ function charaTables() {
   for (const m of cs.matchAll(/^\s*(\w+)\s*=\s*(\d+)/gm)) res.set(norm(m[1].replace(/Famele/, 'Female').replace(/NBGril/, 'NBgirl')), { charaResId: +m[2], resName: m[1] });
   return { health, res };
 }
+// a character the server's CharaHealth.xml does not list: its own client's Character.pef ITEMID / HP (re cross-pef --client <key>)
+const pefCharas = new Map();
+function pefChara(key, name) {
+  if (!pefCharas.has(key)) {
+    const f = pefDirOf(key, 'br', 'Character.json');
+    pefCharas.set(key, new Map(fs.existsSync(f) ? Object.entries(JSON.parse(fs.readFileSync(f, 'utf8')).Character ?? {}).filter(([, v]) => v?.ITEMID).map(([k, v]) => [norm(k), { itemId: v.ITEMID, hp: v.HP ?? null, itemName: k }]) : []));
+  }
+  return pefCharas.get(key).get(norm(name));
+}
 // pack name -> CharaHealth item names (first = primary). Unlisted packs are matched by their own name.
 const CHARA_ITEMS = {
   SWAT_Male: ['AcidPol', 'SWAT_Male', 'Reinforced_SWAT_Male'], SWAT_Female: ['KeenEyes', 'SWAT_Female', 'Reinforced_SWAT_Female'],
@@ -117,8 +129,13 @@ const CHARA_RES = { 'D-Fox': 'DFox', 'REBEL_Female(Tarantula_P1000)': 'REBEL_Fem
   'REBEL_ViperRed_Kopassus_': 'REBEL_Viper_Kopassus', 'REBEL_ViperRed_Shadow_': 'REBEL_ViperShadow', 'SWAT_Female_SWAT-Sniper': 'SWAT_Female_SWATSniper', Hide_Gign: 'Hide_GIGN',
   'REBEL_Male(Red Bulls_Ninja)': 'Redbulls_Ninja' };
 
+// [RECRIADO] packs no client gives an item: a hand-made id (free in the server's 601xxx range; db/init/001_init.sql system_shop
+// has the same row) so the model can be equipped. HP 120 = the Reinforced characters' value.
+const MADE_ITEMS = { Bella_Belly: { itemId: 601900, itemName: 'Bella Belly', hp: 120 } };
+
 // ---- characters ---------------------------------------------------------------------------
-const NOT_PLAYABLE = /^Chara(_Clan.*|_Equip|_NPC|_Dino.*)?$/;
+// Domi_*: V3.24 Domination dinosaurs (own skeletons, like Dino_*)
+const NOT_PLAYABLE = /^Chara(_Clan.*|_Equip|_NPC|_Dino.*|_Domi.*)?$/;
 // animation families: the model that embeds the clips + the 3.123 anim folder
 const FAMILIES = {
   // [INFERIDO] SWAT_* is the Cross family: another client without these folders fails here with the one-line missing message
@@ -165,7 +182,10 @@ async function exportChars({ only, maxTex, embedClips, dry, log }) {
     const fam = familyOf(p.info.skel[1] || p.info.skel[0], refSkel);
     const famDef = fam && FAMILIES[fam.family];
     const id = slug(p.name);
-    const items = (CHARA_ITEMS[p.name] || [p.name]).map((n) => health.get(norm(n))).filter(Boolean);
+    const itemNames = CHARA_ITEMS[p.name] || [p.name];
+    let items = itemNames.map((n) => health.get(norm(n))).filter(Boolean);
+    if (!items.length) items = itemNames.map((n) => pefChara(p.client.key, n)).filter(Boolean);
+    if (!items.length && MADE_ITEMS[p.name]) items = [MADE_ITEMS[p.name]];
     const r = res.get(norm(CHARA_RES[p.name] || p.name));
     const itemId = items[0]?.itemId ?? null;
     const team = itemId ? (String(itemId).startsWith('601') ? 'red' : 'blue') : /^REBEL|Bella/i.test(p.name) ? 'red' : 'blue';
@@ -215,6 +235,11 @@ function weaponTables() {
     const itemId = C < 100 ? S * 100000 + C * 1000 + N : S * 1000000 + C * 1000 + N;
     return { itemId, key: w.key, res: w._ResName, skin: w._ResName_I3S || w._ResName_i3S || null, classType: C, family: w.LinkedToCharaAI || null, inServer: stats.has(itemId), serverName: stats.get(itemId) || null };
   });
+  // weapons only V3.24 has (lib/cross-weapons.mjs contentWeapons: own ITEMID, a clashing one moved), after the Cross ones
+  for (const it of contentWeapons().items) {
+    const w = it.w, itemId = it.itemId, C = itemId >= 1_000_000 ? Math.floor(itemId / 1000) % 1000 : Math.floor(itemId / 1000) % 100;
+    items.push({ itemId, key: it.key, res: w._ResName, skin: w._ResName_I3S || w._ResName_i3S || null, classType: C, family: w.LinkedToCharaAI || null, inServer: stats.has(itemId), serverName: stats.get(itemId) || null });
+  }
   let tc = {};
   try { tc = JSON.parse(fs.readFileSync(path.join(PEF, 'texture_change_Weapon.json'), 'utf8'))['i3s reference']?.Weapon || {}; } catch { /* no skins */ }
   // Champion Claymore (3.123 ITEMID 407113 + its texture-only skin pack) is not in PBCross: no entry, nothing to export.
@@ -260,10 +285,14 @@ function skinTextures(skin, wanted) {
 }
 
 async function exportWeapons({ only, maxTex, skins, dry, log }) {
-  const names = new Set();
+  const names = new Set(), seen = new Map(); // norm(name) -> client that named it first
   for (const c of CLIENTS) for (const f of fs.existsSync(c.pack) ? fs.readdirSync(c.pack) : []) {
     const m = f.match(/^Weapon_(.+)\.i3Pack$/i);
-    if (m) names.add(m[1]);
+    // a later client's re-spelling of an earlier client's pack (V3.24 AUG_A3_G_E-Sports = Cross AUG_A3_G_ESports, M14_EBR =
+    // M14-EBR) is the same weapon: the earlier (base) client's spelling stays the only one, so no item id gets two models
+    if (!m || (seen.has(norm(m[1])) && seen.get(norm(m[1])) !== c.key)) continue;
+    seen.set(norm(m[1]), c.key);
+    names.add(m[1]);
   }
   const byNorm = new Map([...names].map((n) => [norm(n), n]));
   const { items, tc, stats } = weaponTables();
@@ -405,7 +434,8 @@ function writeIndex(file, key, entries, replaceAll) {
   let prev = { [key]: [] };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   try { prev = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* new index */ }
-  const byId = new Map(replaceAll ? [] : (prev[key] || []).map((e) => [e.id || e.name, e]));
+  // a full run replaces its own entries; export-avatar.mjs's merged characters (assembled) stay
+  const byId = new Map((prev[key] || []).filter((e) => !replaceAll || e.assembled).map((e) => [e.id || e.name, e]));
   for (const e of entries) byId.set(e.id || e.name, e);
   const dir = path.dirname(file);
   const list = [...byId.values()].filter((e) => fs.existsSync(path.join(dir, e.file || e.model))).sort((a, b) => (a.id || a.name).localeCompare(b.id || b.name));

@@ -108,7 +108,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const index = JSON.parse(fs.readFileSync(path.join(CHARS, 'index.json'), 'utf8'));
   let ok = 0, bad = 0;
   for (const c of index.chars) {
-    const src = sourcePath(c.source) ?? fail(`no client folder for ${c.source}`);
+    // physicsSource: a merged avatar (export-avatar.mjs) has no pack of its own; its family's pack holds the bodies
+    const src = sourcePath(c.physicsSource ?? c.source) ?? fail(`no client folder for ${c.physicsSource ?? c.source}`);
     try {
       const { bodies, worstAnchor } = ragdollOf(src);
       const known = new Set(c.hitboxes?.map((h) => h.bone) ?? []);

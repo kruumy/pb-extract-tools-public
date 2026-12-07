@@ -59,6 +59,7 @@ const CMDS = {
   },
   export: {
     batch: { file: 'export-batch.mjs', desc: 'chars + weapon models (+ --skins); models/index.json', needs: ['cross'], base: true },
+    avatar: { file: 'export-avatar.mjs', desc: 'part-built characters (Character.pef PartsList) merged into chars/<id>/model.glb (after batch)', needs: ['cross'] },
     'model-dds': { file: 'export-model-dds.mjs', desc: 'DXT .dds next to model/char PNGs (after batch)', needs: [] },
     anim3pv: { file: 'export-anim3pv.mjs', desc: '3rd-person clip library per char: chars/<id>/anim3pv', needs: ['cross'], base: true },
     anim1pv: { file: 'export-anim1pv.mjs', desc: '1st-person arm clips per char/weapon: chars/<id>/anim1pv', needs: ['cross'] },
@@ -173,7 +174,8 @@ const ALL = [
   ['radio-voice', 'export radio-voice', [], ['snapshot']],
   ['sound-rsc', 'export sound-rsc', [], ['sfx', 'charsfx', 'announce', 'c4-sfx', 'radio-voice']], // after the sound group [inferred]
   ['headgear', 'export headgear', [], ['batch']], // after cross-pef (Equipment.json) and batch (chars/index.json)
-  ['ragdoll', 'export ragdoll', [], ['batch']], // after batch (chars/index.json)
+  ['avatar', 'export avatar', [], ['batch']], // adds its entries to chars/index.json (batch rewrites it)
+  ['ragdoll', 'export ragdoll', [], ['batch', 'avatar']], // after batch / avatar (chars/index.json)
   ['maps', 'export maps', [], ['snapshot']],
   ['surfaces', 'export surfaces', [], ['maps']],
   ['lighting', 'export lighting', [], ['maps']],
@@ -217,7 +219,7 @@ const ALL = [
   ['audit-items-cross', 'verify audit-items-cross', [], ['*']], // after cross-icons + ui-strings
   ['ogg-convert', 'sound convert', [], ['*']],
   ['ogg-verify', 'sound verify', [], ['*', 'ogg-convert']], // checks the ogg twins ogg-convert writes
-  ['assets-verify', 'verify assets', ['--if-baseline'], ['*', 'ogg-convert']], // file list includes the ogg twins
+  ['assets-verify', 'verify assets', ['--if-baseline', '--clean'], ['*', 'ogg-convert']], // file list includes the ogg twins; --clean: a pass deletes the snapshot
   ['verify-skins', 'verify skins', [], ['*']],
 ];
 
@@ -231,6 +233,7 @@ const OUT = {
   'c5-bomb': ['weapons/models'],
   'model-dds': ['chars', 'weapons/models', 'ext:export-batch-report.json'], // runs export-batch.mjs chars weapons --skins: its report too
   weapons: ['cross/weapons', 'weapons/sfx', 'chars/swat_male/anim1pv', 'gen:weapons/pbFamilyDefaults.ts'],
+  avatar: ['chars'],
   anim3pv: ['chars'],
   'anim3pv-female': ['chars'],
   anim1pv: ['chars'],

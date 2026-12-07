@@ -24,7 +24,7 @@
 //
 // i3 particle layout: see the notes above parseEffect() (decoded from the i3MathDx / i3SceneDx 2017 DLLs).
 
-import { assetPath, clientPath } from './lib/paths.mjs';
+import { assetPath, packFile, packSources } from './lib/paths.mjs';
 import { crossWeaponPef, crossWeaponBlocks } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,14 +35,22 @@ import { readI3R2 } from './i3r2/i3r2.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
-const PACK_DIR = opt('--pack-dir', clientPath('cross', 'Pack'));
+const PACK_DIR = opt('--pack-dir', null); // null: every content client's Pack folder (Cross first)
 const OUT = opt('--out', assetPath('weapons', 'fx'));
 const WEAPONS = assetPath('cross', 'weapons', 'weapons.json'); // export-weapons.mjs output (Cross pef)
 const MODELS = assetPath('weapons', 'models');
 
 // ---- packs ---------------------------------------------------------------------------------------------------
 /** lowercase path inside the pack -> decrypted bytes; files.names = lowercase path -> path in the pack's own case */
-function loadPack(name) { return loadPackAt(PACK_DIR, name); }
+// the same pack of every content client, merged: Cross keeps its files, V3.24 adds the ones Cross lacks (its new fire effects)
+function loadPack(name) {
+  if (PACK_DIR) return loadPackAt(PACK_DIR, name);
+  const srcs = packSources().map((s) => packFile(s.dir, name)).filter(Boolean);
+  if (!srcs.length) return loadPackAt(packSources()[0].dir, name); // fails with the missing path
+  const out = loadPackAt(path.dirname(srcs[0]), path.basename(srcs[0]));
+  for (const f of srcs.slice(1)) { const m = loadPackAt(path.dirname(f), path.basename(f)); for (const [k, v] of m) if (!out.has(k)) { out.set(k, v); out.names.set(k, m.names.get(k)); } }
+  return out;
+}
 function loadPackAt(dir, name) {
   const d = fs.readFileSync(path.join(dir, name));
   const files = new Map();

@@ -4,9 +4,9 @@
 //
 //   node export-map-dds.mjs [mapdir ...]      (default: every dir in out/maps with visual.json)
 //
-// Pack source: visual.json.source in Clients/PBCross/Pack (the only map client). A map is
+// Pack source: visual.json.source in the content clients' Pack folders (lib/paths.mjs packSources, Cross first). A map is
 // accepted only when the image names, the texture count, the PNG dimensions AND the alpha flags match what is on disk; otherwise its .dds files are removed.
-import { assetPath, baseClient, clientPath } from './lib/paths.mjs';
+import { assetPath, packFile, packSources } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import os from 'node:os';
 import { exportVisual } from './export-visual.mjs';
 
 const ROOT = assetPath('maps');
-const PACKS = [clientPath(baseClient('cross'), 'Pack')];
+const PACKS = packSources();
 
 const CHILD = process.env.DDS_CHILD === '1';
 const dirs = process.argv.length > 2 ? process.argv.slice(2)
@@ -48,8 +48,8 @@ for (const dir of dirs) {
   const mapName = src.replace(/\.i3Pack$/i, '');
   let done = false;
   for (const f of fs.existsSync(texDir) ? fs.readdirSync(texDir) : []) if (f.endsWith('.dds')) fs.rmSync(path.join(texDir, f)); // stale/orphan
-  for (const packDir of PACKS) {
-    if (!fs.existsSync(path.join(packDir, src))) continue;
+  for (const { key, dir: packDir } of PACKS) {
+    if (!packFile(packDir, src)) continue;
     let r;
     try { r = exportVisual(mapName, { packDir, outRoot: ROOT, dirName: dir, ddsOnly: true, log: () => {} }); } catch (e) { continue; }
     const names = r.summary.names;
@@ -62,7 +62,7 @@ for (const dir of dirs) {
       if (png.readUInt32BE(16) !== dds.readUInt32LE(16) || png.readUInt32BE(20) !== dds.readUInt32LE(12) || (png[25] === 6) !== ((dds.readUInt32LE(80) & 1) !== 0)) { ok = false; break; }
     }
     if (!ok) { for (const n of names) fs.rmSync(path.join(texDir, n + '.dds'), { force: true }); continue; }
-    console.log(`${dir}: dds=${r.summary.dds} pngOnly=${r.summary.pngOnly} ${(r.summary.bytes / 1048576).toFixed(1)} MB (${path.basename(path.dirname(packDir)) === 'PB' ? 'kaybo' : '3.123'})`);
+    console.log(`${dir}: dds=${r.summary.dds} pngOnly=${r.summary.pngOnly} ${(r.summary.bytes / 1048576).toFixed(1)} MB (${key})`);
     totalDds += r.summary.dds; totalPng += r.summary.pngOnly; totalBytes += r.summary.bytes; done = true;
     break;
   }

@@ -36,15 +36,16 @@ const CHARA_HEALTH = serverPathOpt('runtime', 'Data', 'Match', 'CharaHealth.xml'
 /** Config/*.pef of the Cross Script pack: { name, json } (json = nation-resolved, the same tree as pef2017/br). */
 export function readCrossPefs(packFile = PACK, nation = NATION) {
   const pack = fs.readFileSync(packFile);
-  const cfg = parsePack(pack).nodes.find(n => n.name === 'Config');
+  // V3.24 names them config/*.Pef
+  const cfg = parsePack(pack).nodes.find(n => n.name.toLowerCase() === 'config');
   if (!cfg) throw new Error(`no Config node in ${packFile}`);
   const out = [];
   for (const f of cfg.files) {
-    if (!f.name.endsWith('.pef')) continue;
+    if (!/\.pef$/i.test(f.name)) continue;
     const data = decodeContent(pack.subarray(f.offset, f.offset + f.size), f.attr);
     if (!data) throw new Error(`cannot decode ${f.name}`);
     const tree = parsePef(data);
-    out.push({ name: f.name.replace(/\.pef$/, ''), json: resolveNation(tree.RegistryRoot ?? tree, nation) });
+    out.push({ name: f.name.replace(/\.pef$/i, ''), json: resolveNation(tree.RegistryRoot ?? tree, nation) });
   }
   return out;
 }

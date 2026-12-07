@@ -67,6 +67,8 @@ import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent } from './i3pack/unpack.mjs';
 import { readI3IB, decodeI3IB, encodePNG } from './i3r2/skin-glb.mjs';
 import { parsePef, toJSON } from './pef/pef2json.mjs';
+import { decodeVTexImage } from './ui-export/vtex-crypt.mjs';
+import { contentWeapons, crossWeaponPef } from './lib/cross-weapons.mjs';
 
 const KEY = baseClient('cross');
 const CLIENT = clientPath(KEY);
@@ -137,9 +139,11 @@ fs.mkdirSync(OUT, { recursive: true });
 const atlases = {};          // name -> { sheet, w, h, rgba }
 function addAtlas(name, buf) {
   const t = readI3IB(buf, buf.indexOf('I3IB'));
-  const rgba = Buffer.from(decodeI3IB(buf, t));
-  fs.writeFileSync(path.join(OUT, `${name}.png`), encodePNG(rgba, t.w, t.h, true));
-  atlases[name] = { sheet: SHEET(name), w: t.w, h: t.h, rgba };
+  putAtlas(name, { w: t.w, h: t.h, rgba: Buffer.from(decodeI3IB(buf, t)) });
+}
+function putAtlas(name, { w, h, rgba }) {
+  fs.writeFileSync(path.join(OUT, `${name}.png`), encodePNG(rgba, w, h, true));
+  atlases[name] = { sheet: SHEET(name), w, h, rgba };
 }
 /** list name -> atlas names in list order (%d from `first` while the texture exists, as the 0x7a5eb0 loops) */
 const lists = {};
@@ -289,6 +293,30 @@ if (fs.existsSync(assetPath(KEY, 'weapons', 'weapons.json'))) {
     const to = cellAlias(/^pef-cross:[^/]+\/(.+)$/.exec(w.pb?.src ?? '')?.[1] ?? ''), r = to && byName.weapon[to];
     if (r) put(icons, w.id, { ...r, match: `alias ${to} [INFERIDO]` }, 'weapon');
   }
+}
+
+// weapons only a content client has (lib/cross-weapons.mjs contentWeapons, keyed by their item id there). V3.24 draws them from its
+// UI_V11 WeaponSelect atlases (.i3VTexImage, plain or encrypted: vtex-crypt.mjs). UI_V11_VTexList_Template ButtonImageSet_WeaponShape
+// {n+1}_hs: 60 shapes on weapon_select{n}_a then 28 on weapon_select{n}_b, 183x80 cells, 5 columns, 1 px gutter, so _UIShapeIndex i
+// -> n = i / 88, c = i % 88. Templates stop at n = 20; past it the same layout is [INFERIDO], confirmed by the index numbers
+// painted on the art (weapon_select31_a row 0 = 2732, weapon_select31_b row 0 = 2792). A single BoneKnife with no index takes the
+// cell of the Dual_ block of its skin, as cellAlias above [INFERIDO].
+const CONTENT_VTEX = { v324: ['Locale', 'Thai', 'UI_V11', 'VTexList'] };
+for (const it of contentWeapons().items) {
+  const ui = it.w._UIShapeIndex ?? (/^BoneKnife/.test(it.key) ? crossWeaponPef(it.client).WeaponList.Weapon.Dual?.[`Dual_${it.key}`]?._UIShapeIndex : null);
+  const dir = CONTENT_VTEX[it.client];
+  if (!dir || ui == null || ui < 0) continue;
+  const n = Math.floor(ui / 88), c = ui % 88, file = `weapon_select${n}_${c < 60 ? 'a' : 'b'}`, atlas = `${it.client}_${file}`, k = c < 60 ? c : c - 60;
+  const vtex = clientPath(it.client, ...dir, `${file}.i3VTexImage`);
+  // a missing or undecodable sheet skips its icons (logged), not the whole step
+  if (!atlases[atlas]) {
+    const img = fs.existsSync(vtex) ? decodeVTexImage(fs.readFileSync(vtex)) : null;
+    if (!img) { console.warn(`  ${it.client} ${it.key}: ${file} ${fs.existsSync(vtex) ? 'does not decode' : 'missing'}, no icon`); continue; }
+    putAtlas(atlas, img);
+  }
+  const r = cell(`weapon:${it.client}:${it.key}`, atlas, (k % 5) * 184 + 1, Math.floor(k / 5) * 81 + 1, 183, 80,
+    { family: 'weapon', name: it.key, client: it.client, list: 'WeaponSelect', index: ui });
+  if (r) put(icons, it.itemId, { ...r, match: 'content' }, 'weapon');
 }
 
 const maps = {};

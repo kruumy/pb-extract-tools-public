@@ -82,6 +82,7 @@ Each row is one command. "Needs" lists the clients it reads, and whether it need
 | `pbx unpack` | extract `.i3Pack` files to a folder | none | `pbx unpack Pack\Weapon_AUG_A3.i3Pack --out out/unpacked` |
 | `pbx snapshot` | copy the assets a mass re-export rewrites, to revert later | none | `pbx snapshot` (revert: `pbx snapshot --restore`) |
 | `pbx export batch` | characters and weapon models (+ `--skins`), `models/index.json` | Cross (`--client`) | `pbx export batch chars --only "^swat_male$"` |
+| `pbx export avatar` | part-built characters (Character.pef `PartsList`, V3.24): body, suit, face and gear pieces merged into `chars/<id>/model.glb` + `arms_1pv.glb`, entries added to `chars/index.json` (after batch) | every content client with a `pef-<key>` Character / Equipment table | `pbx export avatar --only "^Wolf$"` |
 | `pbx export model-dds` | DXT `.dds` next to model and character PNGs (after batch) | none | `pbx export model-dds` |
 | `pbx export anim3pv` | 3rd-person clip library per character: `chars/<id>/anim3pv` | Cross (`--client`) | `pbx export anim3pv` |
 | `pbx export anim1pv` | 1st-person arm clips per character and weapon: `chars/<id>/anim1pv` | Cross | `pbx export anim1pv` |
@@ -138,15 +139,15 @@ Each row is one command. "Needs" lists the clients it reads, and whether it need
 | `pbx ui cross-ui` | Cross i3Gui windows to `ui/cross` | Cross | `pbx ui cross-ui` |
 | `pbx ui epic-brand` | EpicBlackout branding images | EpicBlackout | `pbx ui epic-brand` |
 | `pbx ui clanmark` | clan mark atlas to `ui/clanmark/` | Cross (`--client`) | `pbx ui clanmark` |
-| `pbx ui cross-icons` | Cross item, map and card icons to `ui/cross/icons/` (web ids from `cross-icons-web-ids.json`) | Cross (`--client`) | `pbx ui cross-icons` |
+| `pbx ui cross-icons` | Cross item, map and card icons to `ui/cross/icons/` (web ids from `cross-icons-web-ids.json`), plus the icons of the V3.24-only weapons from its `UI_V11` atlases (`.i3VTexImage`, `ui-export/vtex-crypt.mjs`) | Cross (`--client`) | `pbx ui cross-icons` |
 | `pbx ui cross-bgm` | Cross lobby BGM to `sfx/cross/*.ogg` | Cross (`--client`) | `pbx ui cross-bgm` |
 | `pbx ui cross-showroom` | Cross 3D showroom to `ui/cross/showroom/` | Cross (`--client`) | `pbx ui cross-showroom` |
 | `pbx ui fonts` | Cross UI fonts (`Font/Gunplay.ttf`) to `ui/fonts/` | Cross (`--client`) | `pbx ui fonts` |
 | `pbx sound convert` | `.ogg` twin for every `.wav` under the assets folder | none | `pbx sound convert` |
 | `pbx sound verify` | check each `.wav` against its `.ogg` twin + ambient loops (`--loops`: loops only) | none | `pbx sound verify` |
-| `pbx verify assets` | index and GLB regressions against the snapshot (exit 1 on regression) | none | `pbx verify assets` |
+| `pbx verify assets` | index and GLB regressions against the snapshot (exit 1 on regression; `--clean` deletes the snapshot on a pass, as `export all` does) | none | `pbx verify assets` |
 | `pbx verify skins` | skinned GLB check: bind pose vs raw mesh, weights, animated stretch (exit 1 on fail) | none | `pbx verify skins` |
-| `pbx verify audit-weapons` | which weapons are complete in the Cross export | Cross | `pbx verify audit-weapons` |
+| `pbx verify audit-weapons` | which weapons are complete in the content-client export (Cross, V3.24) | Cross | `pbx verify audit-weapons` |
 | `pbx verify audit-charas` | which characters and equipment parts are complete | Cross, `--web` | `pbx --web D:\web-app verify audit-charas` |
 | `pbx verify audit-items-cross` | which item-tab shop items are complete with the Cross export -> `ui/complete-items-cross.json` | Cross (`--client`) | `pbx verify audit-items-cross` |
 | `pbx verify audit-items` | which shop items are complete | 2017, `--web` | `pbx --web D:\web-app verify audit-items` |
@@ -181,7 +182,7 @@ pbx --clients "D:\Clients" --out "D:\pb-assets" export sfx
 
 Precedence: flag, then environment, then `pbx.config.json`, then the default. Relative paths resolve from the folder you run `pbx` in. `pbx init` writes absolute paths.
 
-Client keys: `kaybo` (2017), `br3123` (3.123), `cross`, `ru`, `portable`, `hyper`, `blackout`.
+Client keys: `kaybo` (2017), `br3123` (3.123), `cross`, `ru`, `portable`, `hyper`, `blackout`, `v324`.
 
 ## Texture PNG level and cache
 
@@ -201,6 +202,7 @@ The model exporters (`export batch`, `export headgear`, `export model-dds`) writ
 | `portable` | `Point-Blank-Portable\3-PointBlank` | Point Blank Portable 3.1 | round countdown HUD (`ui hud-countdown`) |
 | `hyper` | `Point Blank Hyper` | Point Blank Hyper | scoreboard rank icon (`ui hyper-rank`) |
 | `blackout` | `EpicBlackout` | EpicBlackout (2014) | classic UI windows and branding images (`ui classic-ui`, `ui epic-brand`) |
+| `v324` | `PB V3.24` | Point Blank V3.24 (TH) | read next to Cross when present (`lib/paths.mjs` `CONTENT_CLIENTS`): maps, whole-body characters (`export batch`) and part-built characters (`export avatar`, after `re cross-pef --client v324`); weapons it alone has (`lib/cross-weapons.mjs` `contentWeapons`: `export weapons`, `batch`, `anim1pv`/`anim3pv`, `sfx`, `weaponfx`, their icons in `ui cross-icons`). Cross wins a map, character or weapon id both have; a V3.24 weapon whose id Cross holds for another weapon gets a new id (number 900+). Animation sets and clips both clients have come from V3.24 |
 
 The version is a guess from the folder. Confirm it in the game before you rely on an export. `pbx doctor` shows which folder each key points to.
 

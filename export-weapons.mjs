@@ -19,11 +19,12 @@
 //    File names inside the pack are encrypted (see tools/i3pack/unpack.mjs RISK), so the role of each
 //    clip is guessed: fire = first clip 0.6-4s with a sharp attack (<25ms) and high RMS; reload = the
 //    remaining short clips in pack order; explosion (throw packs) = longest clip.
-import { assetPath, baseClient, clientPath, generatedPath, pefDir, rel, serverPath } from './lib/paths.mjs';
+import { assetPath, baseClient, clientPath, dbInitPathOpt, fail, generatedPath, oldServerPathOpt, pefDir, rel, serverPath } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
 import { carve, decodeContent, parsePack } from './i3pack/unpack.mjs';
+import { contentWeapons, flatContentBlock } from './lib/cross-weapons.mjs';
 
 const XML = serverPath('runtime', 'Data', 'Match', 'ItemStatistics.xml'); // server/binary/Debug was removed by the reorganisation (d593df83)
 const SFX_PACK_DIR = clientPath('cross', 'Pack'); // sounds: PBCross packs only (no 3.123 clip)
@@ -194,7 +195,7 @@ function pbBlock(get, src, family) {
 
 /** pb block of one Cross entry. baseSrc = the Cross entry named by OriginalWeaponID (a skin points at its base item). */
 function buildPb(h, family, baseSrc) {
-  const pb = pbBlock(k => h.f[k], `pef-cross:${h.src}`, family);
+  const pb = pbBlock(k => h.f[k], `pef-${h.client ?? 'cross'}:${h.src}`, family);
   if (baseSrc) pb.base = baseSrc;
   return pb;
 }
@@ -250,6 +251,22 @@ function exportData(packKeys) {
     if (!cross) { stat.absent++; continue; } // not in the Cross pef: not written (no 2017 / 3.123 fallback)
     entries.push({ w, cross });
   }
+  // weapons only V3.24 has (lib/cross-weapons.mjs contentWeapons; a clashing id is already moved): no ItemStatistics row, so
+  // damage / range / ammo come from their own pef block (pb.src pef-v324:)
+  const crossIds = new Map(entries.map(({ w, cross }) => [w.id, { key: cross.src.slice(cross.src.indexOf('/') + 1), w: cross.f }]));
+  for (const it of contentWeapons(crossIds, serverItemIds(rows)).items) {
+    const id = it.itemId, big = id >= 1_000_000, f = flatContentBlock(it.w);
+    const slot = big ? Math.floor(id / 1_000_000) : Math.floor(id / 100_000), classType = big ? Math.floor(id / 1000) % 1000 : Math.floor(id / 1000) % 100;
+    const family = FAMILY[classType] || 'OTHER', n = (k) => num(f[k]) ?? 0;
+    const w = {
+      id, name: it.key, slot, slotName: SLOT_NAMES[slot] || 'other', classType, className: CLASS_NAMES[classType] || `Class${classType}`,
+      family, loadedBullet: n('LoadBullet'), totalBullet: n('MaxBullet'), damage: n('Damage'), fireDelay: n('FireDelay'), fireDelayXml: null, rpm: 0,
+      helmetPenetrate: Math.round(n('HelmetPenetrate') * 100), range: n('Range'), sfx: sfxKeyFor(it.key, family, packKeys) || GENERIC[family] || null,
+      client: it.client, ...(it.origId !== id && { clientId: it.origId }),
+    };
+    stat.content = (stat.content ?? 0) + 1;
+    entries.push({ w, cross: { src: `${it.group}/${it.key}`, f, client: it.client } });
+  }
   // a skin's OriginalWeaponID names its base item (pb.base, read by dualKnifeAlias and the skin code)
   const crossOf = new Map(entries.map(e => [e.w.id, e.cross]));
   for (const { w, cross } of entries) {
@@ -260,7 +277,7 @@ function exportData(packKeys) {
     const shell = pb.ext?.info && [...pCross.idx.values()].find(h => h.src === `GrenadeShell/${pb.ext.info}`);
     if (shell) pb.ext.shell = pbBlock(k => shell.f[k], `pef-cross:${shell.src}`, 'GRENADE');
     w.pb = pb;
-    stat.cross++;
+    if (!cross.client) stat.cross++;
     if (pb.fireDelay > 0) w.fireDelay = pb.fireDelay;
     const fm = pefFireMode(w.family, pb);
     if (fm) w.fireMode = fm;
@@ -282,8 +299,8 @@ function exportData(packKeys) {
   }
   const animN = attachAnimTimes(weapons);
   const json = {
-    source: 'ItemStatistics.xml (id, name, damage, range, ammo) + pb.* from extracted/pef-cross/br/Weapon.json (PBCross, pb.src pef-cross:) only; '
-      + 'items the Cross pef lacks are not written',
+    source: 'ItemStatistics.xml (id, name, damage, range, ammo) + pb.* from extracted/pef-cross/br/Weapon.json (PBCross, pb.src pef-cross:); '
+      + 'weapons only V3.24 has: every value from extracted/pef-v324/br/Weapon.json (client v324, pb.src pef-v324:)',
     generated: new Date().toISOString(),
     units: {
       range: 'meters (server rejects hits farther than Range)', damage: 'HP; non-head capped by server at damage*1.3',
@@ -335,6 +352,24 @@ const packKeyFamily = k =>
   : /^Throw|^CandyGrenade|^C4|^C5|^GrenadeLauncher|^LocketLauncher/.test(k) ? 'GRENADE' : 'OTHER';
 const GENERIC = { AR: 'AssaultRifle_AK-47', SMG: 'SMG_MP7', MG: 'MachineGun_MK46', SR: 'SniperRiffle_SSG69',
   SG: 'ShotGun_870MCS', HG: 'HandGun_Colt45', KNIFE: 'Melee_M-7', GRENADE: 'Throw_K-400' };
+
+// Item ids the server already has, which a new content id (contentWeapons) must not take: the ItemStatistics rows and the
+// system_shop rows of the DB seed (pg_dump COPY block of db/init/001_init.sql; older layout: the rows of old/runtime/db-init/*.sql,
+// every 6-7 digit id there, more than the shop: only ever avoided).
+function serverItemIds(rows) {
+  const ids = rows.map(a => Number(a.Id)), pub = dbInitPathOpt('001_init.sql'), old = oldServerPathOpt('runtime', 'db-init');
+  let seeds = 0;
+  if (pub && fs.existsSync(pub)) {
+    const s = fs.readFileSync(pub, 'utf8'), i = s.indexOf('COPY public.system_shop (');
+    if (i >= 0) { seeds++; for (const m of s.slice(i, s.indexOf('\n\\.', i)).matchAll(/^(\d{6,7})\t/gm)) ids.push(+m[1]); }
+  }
+  if (old && fs.existsSync(old)) for (const f of fs.readdirSync(old).filter(x => x.endsWith('.sql'))) {
+    seeds++;
+    for (const m of fs.readFileSync(path.join(old, f), 'utf8').matchAll(/\((\d{6,7}), '/g)) ids.push(+m[1]);
+  }
+  if (!seeds) fail(`no server DB seed (${pub ?? 'db/init/001_init.sql'} or old/runtime/db-init): new weapon ids could take a server item's id`);
+  return ids;
+}
 
 function parseXml() {
   const txt = fs.readFileSync(XML, 'utf8');

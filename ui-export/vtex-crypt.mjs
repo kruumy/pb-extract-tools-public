@@ -6,7 +6,7 @@
 //   node ui-export/vtex-crypt.mjs --verify <encrypted> <plain>   known-plaintext check
 //
 // File layout: 2048-byte plain header, then BGRA8 pixels in 128x128 tiles (64 KB each), tiles row-major.
-//   +0x00 'VTIH'  +0x04 u32 1  +0x08 u32 width  +0x0C u32 height  +0x10 u32 ?  +0x14 u32 ?
+//   +0x00 'VTIH' (or 'AVIX', same layout: V3.24 weapon_select6_b, as i3pack readI3R2Header)  +0x04 u32 1  +0x08 u32 width  +0x0C u32 height  +0x10 u32 ?  +0x14 u32 ?
 //   +0x18 u32 cipher flag (1 = encrypted)  +0x80 char srcPath[] ("Image/Item/item_cash_A21.tga")
 //   Files are exactly 2048 + w*h*4 bytes (no mips). 128-byte files in Locale/Brazil are placeholders.
 //
@@ -41,7 +41,7 @@ const Bj = new Uint8Array(TILE_BYTES), Cj = new Uint8Array(TILE_BYTES);
 for (let j = 0; j < TILE_BYTES; j++) { const [B, C] = FORMS[j & 15]; Bj[j] = B(j, TILE_BYTES) & 255; Cj[j] = C(j, TILE_BYTES) & 255; }
 
 export function readHeader(d) {
-  if (d.length < HEADER || d.toString('latin1', 0, 4) !== 'VTIH') return null;
+  if (d.length < HEADER || !['VTIH', 'AVIX'].includes(d.toString('latin1', 0, 4))) return null;
   const w = d.readUInt32LE(8), h = d.readUInt32LE(12);
   const p = d.indexOf(0, 0x80);
   return { w, h, encrypted: d.readUInt32LE(0x18) === 1, srcPath: d.toString('latin1', 0x80, p < 0 ? 0x100 : p),

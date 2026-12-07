@@ -3,8 +3,9 @@
 // to out/objects/<id>.glb + out/maps/<map>/props.json. Pure Node ESM, builtins only.
 //
 //   node web-poc/tools/export-props.mjs [Map ...] [--all] [--pack-dir DIR]
-//     Map = pack name (NStation, Luxville...); --all = every map of maps/index.json (source cross).
-//     Defaults to NStation Luxville. Pack dir defaults to Clients/PBCross/Pack (--client cross is the default).
+//     Map = pack name (NStation, Luxville...); --all = every map of maps/index.json.
+//     Defaults to NStation Luxville. Each map reads the Pack of the client its index.json `source` names (lib/paths.mjs
+//     packSources, Cross first); --pack-dir reads every map from that one folder. An object Cross has keeps its Cross model.
 //
 // Never touches maps/<map>/visual.glb, tex/ or collision.* - only props.json and assets/objects/.
 //
@@ -39,7 +40,7 @@
 //   Other shapes (type 38 convex = cooked CVXM, not decoded) -> collision.kind "visual" [RECRIADO]: the runtime
 //   uses the visual triangles as the collider.
 
-import { assetPath, clientPath, webPath, baseClient } from './lib/paths.mjs';
+import { assetPath, webPath, packSources } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -821,15 +822,27 @@ function exportMapProps(pack, dir, mapId, IX, texFor, defs, serverMaps, log) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const opt = (k) => { const i = args.indexOf(k); if (i < 0) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
-  const packDir = path.resolve(opt('--pack-dir') ?? clientPath(baseClient('cross'), 'Pack'));
+  const packDirArg = opt('--pack-dir');
   const all = args.includes('--all'); if (all) args.splice(args.indexOf('--all'), 1);
   const index = JSON.parse(fs.readFileSync(path.join(MAPS, 'index.json'), 'utf8'));
-  const wanted = all ? index.filter((m) => m.source === 'cross') : (args.length ? args : ['NStation', 'Luxville'])
-    .map((a) => index.find((m) => m.pack.toLowerCase() === a.toLowerCase() || m.id === a.toLowerCase()) || { id: a.toLowerCase(), pack: a, mapId: null });
+  const sources = packDirArg ? [{ key: null, dir: path.resolve(packDirArg) }] : packSources();
+  const rank = (m) => Math.max(0, sources.findIndex((s) => s.key === m.source));
+  // base client's maps first, so an object both clients have is exported from the base
+  const wanted = (all ? index : (args.length ? args : ['NStation', 'Luxville'])
+    .map((a) => index.find((m) => m.pack.toLowerCase() === a.toLowerCase() || m.id === a.toLowerCase()) || { id: a.toLowerCase(), pack: a, mapId: null }))
+    .sort((a, b) => rank(a) - rank(b));
   const t0 = Date.now();
-  const IX = { ...buildIndex(packDir), packDir };
-  console.log(`index: ${IX.byMd5.size} .i3Obj, ${IX.byPath.size} files (${Date.now() - t0} ms)`);
+  const ixs = new Map(); // pack dir -> { IX, texFor }, built on first use
+  const ixFor = (dir) => {
+    if (!ixs.has(dir)) {
+      const IX = { ...buildIndex(dir), packDir: dir };
+      console.log(`index ${dir}: ${IX.byMd5.size} .i3Obj, ${IX.byPath.size} files (${Date.now() - t0} ms)`);
+      ixs.set(dir, { IX, texFor: textureLookup(IX) });
+    }
+    return ixs.get(dir);
+  };
   if (args.includes('--sounds')) {
+    const { IX } = ixFor(sources[0].dir);
     // only refresh stateSounds (+ breakSounds) of the defs already in objects/index.json: no model / texture re-export
     const f = path.join(OBJ_OUT, 'index.json'), cur = JSON.parse(fs.readFileSync(f, 'utf8'));
     let n = 0;
@@ -843,23 +856,27 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`sounds: ${n} defs patched`);
     process.exit(0);
   }
-  const texFor = textureLookup(IX);
   const serverMaps = readMapStructure();
   const defs = new Map();
   fs.mkdirSync(OBJ_OUT, { recursive: true });
+  // objects/index.json accumulates across runs
+  const idxFile = path.join(OBJ_OUT, 'index.json');
+  const prev = fs.existsSync(idxFile) ? JSON.parse(fs.readFileSync(idxFile, 'utf8')) : { objects: {} };
   const report = [];
+  let seeded = false;
   for (const m of wanted) {
     if (!fs.existsSync(path.join(MAPS, m.id))) { console.log(`${m.id}: no maps/${m.id} dir, skipped`); continue; }
+    const r0 = rank(m);
+    // a later client's map reuses every object already exported (by the base client, this run or an earlier one)
+    if (r0 > 0 && !seeded) { for (const [id, d] of Object.entries(prev.objects)) if (!defs.has(id)) defs.set(id, d); seeded = true; }
     console.log(`${m.pack} -> maps/${m.id}/props.json`);
     try {
+      const { IX, texFor } = ixFor(sources[r0].dir);
       const r = exportMapProps(m.pack, m.id, m.mapId, IX, texFor, defs, serverMaps, console.log);
       report.push(r);
       console.log(`  ${JSON.stringify(r)}`);
     } catch (e) { report.push({ dir: m.id, error: e.message }); console.log(`  ERROR ${e.stack}`); }
   }
-  // objects/index.json accumulates across runs
-  const idxFile = path.join(OBJ_OUT, 'index.json');
-  const prev = fs.existsSync(idxFile) ? JSON.parse(fs.readFileSync(idxFile, 'utf8')) : { objects: {} };
   for (const [id, d] of defs) prev.objects[id] = d;
   prev.generator = 'tools/export-props.mjs';
   fs.writeFileSync(idxFile, JSON.stringify(prev, null, 1));

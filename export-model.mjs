@@ -216,31 +216,32 @@ export function materialFactory(G, P, texDir, texUri) {
   };
   return {
     missing,
-    get(state) {
-      const flag = (c) => (state[c] ? P.d[state[c].off] !== 0 : null);
+    // Q: the pack this state belongs to (a merged avatar takes its pieces from several packs)
+    get(state, Q = P) {
+      const flag = (c) => (state[c] ? Q.d[state[c].off] !== 0 : null);
       const alphaTest = flag('i3AlphaTestEnableAttr') === true, blend = flag('i3BlendEnableAttr') === true;
-      const diff = flag('i3TextureEnableAttr') === false ? null : stateTexture(P, state.i3TextureBindAttr);
+      const diff = flag('i3TextureEnableAttr') === false ? null : stateTexture(Q, state.i3TextureBindAttr);
       if (diff?.missing) missing.add(stem(diff.missing));
       // diffuse alpha is only transparency when the state enables alpha test / blending (else it's a spec mask)
       const bt = diff && !diff.missing ? texture(diff, !(alphaTest || blend)) : null;
-      const cull = state.i3FaceCullModeAttr ? P.d.readUInt32LE(state.i3FaceCullModeAttr.off) : null;
+      const cull = state.i3FaceCullModeAttr ? Q.d.readUInt32LE(state.i3FaceCullModeAttr.off) : null;
       const alphaMode = bt?.hasAlpha ? (blend && !alphaTest ? 'BLEND' : 'MASK') : 'OPAQUE';
       // Normal map (Phong_*N*, raw D3D data, G NOT flipped: pbLighting CHARA_FS applies the D3D convention) and specular map
       // (Phong_*S*: rgb = colour/2, a = shininess/255) go to material.extras as uris, not glTF textures (see texture()).
-      const nrmT = flag('i3NormalMapEnableAttr') === false ? null : stateTexture(P, state.i3NormalMapBindAttr);
-      const spcT = flag('i3SpecularMapEnableAttr') === false ? null : stateTexture(P, state.i3SpecularMapBindAttr);
+      const nrmT = flag('i3NormalMapEnableAttr') === false ? null : stateTexture(Q, state.i3NormalMapBindAttr);
+      const spcT = flag('i3SpecularMapEnableAttr') === false ? null : stateTexture(Q, state.i3SpecularMapBindAttr);
       // a detail map that resolves to the diffuse's own file is a texture-name collision in the source pack (ak-47_f, ladle_*): not a real map
       const notDiff = (t) => (t && J.images[bt.index].uri !== t.uri ? t : null);
       const nt = bt && nrmT && !nrmT.missing ? notDiff(texture(nrmT, true, true)) : null;
       const st = bt && spcT && !spcT.missing ? notDiff(texture(spcT, false, true)) : null;
       // Reflect mask (_Ref / _RefMask, Phong_*RM*: rgb += texCUBE(map cubemap, reflect) * mask.rgb) and emissive (_Emissive + the material's
       // emissive colour, rgb += E * g_vMtlEmissive * 4): same extras mechanism. Cubemap + mask enable attrs must both not be off.
-      const refT = flag('i3ReflectMapEnableAttr') === false || flag('i3ReflectMaskMapEnableAttr') === false ? null : stateTexture(P, state.i3ReflectMaskMapBindAttr);
-      const emiT = flag('i3EmissiveMapEnableAttr') === false ? null : stateTexture(P, state.i3EmissiveMapBindAttr);
+      const refT = flag('i3ReflectMapEnableAttr') === false || flag('i3ReflectMaskMapEnableAttr') === false ? null : stateTexture(Q, state.i3ReflectMaskMapBindAttr);
+      const emiT = flag('i3EmissiveMapEnableAttr') === false ? null : stateTexture(Q, state.i3EmissiveMapBindAttr);
       const rt = bt && refT && !refT.missing ? notDiff(texture(refT, true, true)) : null;
       const et = bt && emiT && !emiT.missing ? notDiff(texture(emiT, true, true)) : null;
       // i3MaterialAttr::OnLoad order: ambient, diffuse, specular, emissive (rgba floats), shininess
-      const ma = state.i3MaterialAttr, ec = et && ma ? [0, 1, 2].map((i) => +P.d.readFloatLE(ma.off + 48 + i * 4).toFixed(4)) : null;
+      const ma = state.i3MaterialAttr, ec = et && ma ? [0, 1, 2].map((i) => +Q.d.readFloatLE(ma.off + 48 + i * 4).toFixed(4)) : null;
       const key = [bt?.index, alphaMode, cull, nt?.uri, st?.uri, rt?.uri, et?.uri, ec].join('|');
       if (matCache.has(key)) return matCache.get(key);
       const mat = { name: diff?.srcPath ? stem(diff.srcPath) : 'untextured', pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.8 } };

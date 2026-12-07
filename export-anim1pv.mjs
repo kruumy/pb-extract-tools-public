@@ -16,17 +16,16 @@
 //                 names: {<norm(name)>: <AI>}, zoomType: {<itemId>: _ZoomType}, fallback: {<itemId>: why}, bundles }
 //   <dir>.glb   animation-only GLB per clip folder (AssultRifle3_AUG-A3.glb, AssultRifle3_Common.glb, ...): nodes = the
 //               arms_1pv.glb joint names, clips named by key "<Folder>/<Sub>/<Clip>" (path under Chara/<Name>/1PV/).
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, baseClient } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readCharAI2017 } from './i3r2/charai-i3r2.mjs';
+import { charaDirs, mergedCharAI } from './lib/chara-sources.mjs';
 import { readAnimPack } from './i3r2/skin-anim.mjs';
 import { GLB, readGLB } from './i3r2/skin-glb.mjs';
 import { addClips } from './export-anim.mjs';
 import { pefById } from './pef-cross.mjs';
 
-const GAME = clientPath(baseClient('cross')); // Cross only by default (--client <key> for a diagnostic run)
 const ASSETS = assetPath();
 
 /**
@@ -68,8 +67,9 @@ const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** weapon -> 1PV AI resolution (pure, no clip reading). */
 export function resolve1pv(name = 'SWAT_Male') {
-  const dir = path.join(GAME, 'Chara', name);
-  const U = readCharAI2017(path.join(dir, `${name}.I3CHR`))['1pv'].upper;
+  // every content client's tree, V3.24 winning on shared AIs (lib/chara-sources.mjs)
+  const dirs = charaDirs(name).map((s) => s.dir);
+  const U = mergedCharAI(name)['1pv'].upper;
   const byAiName = new Map();
   for (const [k, u] of Object.entries(U)) { const n = norm(u.weapon); if (!byAiName.has(n)) byAiName.set(n, []); byAiName.get(n).push(k); }
   const hasIdle = (k) => !!(U[k]?.stances.AttackIdle?.Idle?.clip || U[k]?.stances.AttackIdle?.RightIdle?.clip);
@@ -95,17 +95,17 @@ export function resolve1pv(name = 'SWAT_Male') {
     if (p?.zoomType !== undefined) zoomType[w.id] = p.zoomType;
     names[norm(w.name)] ??= ai;
   }
-  return { dir, U, weapons, names, fallback, zoomType, catalog };
+  return { dirs, U, weapons, names, fallback, zoomType, catalog };
 }
 
 export function buildAnim1pv(name = 'SWAT_Male', { log = console.log } = {}) {
-  const { dir, U, weapons, names, fallback, zoomType } = resolve1pv(name);
+  const { dirs, U, weapons, names, fallback, zoomType } = resolve1pv(name);
   const outDir = path.join(ASSETS, 'chars', name.toLowerCase(), 'anim1pv');
   const prefix = new RegExp(`^chara/${name}/1pv/`, 'i');
   const rel = (p) => p.replace(/\\/g, '/').replace(prefix, '').replace(/\.i3a$/i, '');
-  // pack entries by lower-cased key, keeping the pack's own spelling for the clip key
+  // pack entries by lower-cased key, keeping the pack's own spelling for the clip key; the first client (V3.24) wins a key
   const where = new Map();
-  for (const f of fs.readdirSync(dir).filter((x) => /\.i3AnimPack$/i.test(x))) {
+  for (const dir of dirs) for (const f of fs.readdirSync(dir).filter((x) => /\.i3AnimPack$/i.test(x))) {
     let P;
     try { P = readAnimPack(path.join(dir, f)); } catch (e) { log(`  ${f}: ${e.message}`); continue; }
     P.entries.forEach((e, i) => { if (!prefix.test(e.path)) return; const k = rel(e.path); if (!where.has(k.toLowerCase())) where.set(k.toLowerCase(), { P, i, key: k }); });

@@ -36,7 +36,7 @@ for (const id of process.argv.length > 2 ? process.argv.slice(2) : listMapIds())
   const lj = path.join(MAPS, id, 'lighting.json');
   if (!fs.existsSync(lj)) { console.log(`${id}: no lighting.json, skipped`); continue; }
   try {
-    const m = resolveMap(id, {});
+    const m = resolveMap(id);
     const hit = findCubeDds(fs.readFileSync(path.join(m.dir, `${m.pack}.i3Pack`)));
     const J = JSON.parse(fs.readFileSync(lj, 'utf8'));
     if (!hit) { delete J.envRef; fs.rmSync(path.join(MAPS, id, 'env_ref.dds'), { force: true }); fs.writeFileSync(lj, JSON.stringify(J)); console.log(`${id}: no cubemap in ${m.pack}.i3Pack`); continue; }

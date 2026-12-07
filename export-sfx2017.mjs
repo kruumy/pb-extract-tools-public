@@ -18,7 +18,7 @@
 //   weapons { "<item id>": { fire?, swap? } }                                              (wav names, lower)
 //   ai      { "<weapon pack AI (anim/index.json sets[].ai)>": { "<state>": { dur, ev: [[t, name], ...] } } }
 // PFN1 packs (SSG69) do not decode here: those weapons keep sfx/index.json.
-import { assetPath, clientPath, baseClient } from './lib/paths.mjs';
+import { assetPath, baseClient, packFilesOf } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { convertWavs } from './wav-to-ogg.mjs';
@@ -26,7 +26,9 @@ import { fileURLToPath } from 'node:url';
 import { carve, decodeContent, parsePack } from './i3pack/unpack.mjs';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 
-const PACKS = clientPath(baseClient('cross'), 'Pack');
+// every content client's packs, lower-case name -> path; Cross wins a pack both have (lib/paths.mjs packFilesOf)
+const PACKS = packFilesOf(/\.i3Pack$/i);
+const packPath = (name) => PACKS.get(name.toLowerCase()) ?? '';
 const ASSETS = assetPath('weapons');
 const OUT = path.join(ASSETS, 'sfx');
 const key = (n) => n.replace(/\.wav$/i, '').toLowerCase();
@@ -36,8 +38,8 @@ const key = (n) => n.replace(/\.wav$/i, '').toLowerCase();
 const nameless = []; // { pack, rel, d, e } of nodes whose file names are encrypted (000.wav, ...)
 function soundFiles() {
   const out = new Map(); // key -> { rel, pack, file }
-  for (const f of fs.readdirSync(PACKS).filter((x) => /^Sound_Weapon_.+\.i3Pack$/i.test(x)).sort()) {
-    const d = fs.readFileSync(path.join(PACKS, f));
+  for (const f of [...PACKS.values()].map((x) => path.basename(x)).filter((x) => /^Sound_Weapon_.+\.i3Pack$/i.test(x)).sort()) {
+    const d = fs.readFileSync(packPath(f));
     let nodes;
     try { ({ nodes } = parsePack(d)); } catch { continue; }
     for (const n of nodes) {
@@ -142,7 +144,7 @@ const AGG_PACKS = ['Weapon_Weapon', 'Weapon_Weapon Piercing Blow'];
 function aggregated() {
   const by = new Map();
   for (const pk of AGG_PACKS) {
-    const f = path.join(PACKS, `${pk}.i3Pack`);
+    const f = packPath(`${pk}.i3Pack`);
     if (!fs.existsSync(f)) continue;
     const mine = new Map();
     for (const sc of aiScenes(fs.readFileSync(f), true)) {
@@ -163,17 +165,17 @@ const files = soundFiles();
 // Sound_Weapon_Throw_WP_Smoke: its node index lists no file, the pack is one plain RIFF at the data start; the name is the sound
 // node of Effect_High Exp_WPSm_01 / _02 (WM_WP_Smoke_Explosion.wav)
 try {
-  const wpd = fs.readFileSync(path.join(PACKS, 'Sound_Weapon_Throw_WP_Smoke.i3Pack')), at = wpd.indexOf('RIFF');
+  const wpd = fs.readFileSync(packPath('Sound_Weapon_Throw_WP_Smoke.i3Pack')), at = wpd.indexOf('RIFF');
   if (at >= 0 && !files.has('wm_wp_smoke_explosion')) files.set('wm_wp_smoke_explosion', { rel: 'Throw/WP_Smoke/WM_WP_Smoke_Explosion.wav', d: wpd, e: { offset: at, size: wpd.readUInt32LE(at + 4) + 8 } });
 } catch { /* no pack */ }
 const used = new Set();
-const res = { source: 'PBCross Pack/Sound_Weapon_*.i3Pack (named WAVs) + Weapon_*.i3Pack i3AIState sound events', files: {}, weapons: {}, ai: {} };
+const res = { source: 'Pack/Sound_Weapon_*.i3Pack of every content client (Cross first) (named WAVs) + Weapon_*.i3Pack i3AIState sound events', files: {}, weapons: {}, ai: {} };
 
 const anim = JSON.parse(fs.readFileSync(path.join(ASSETS, 'anim', 'index.json'), 'utf8'));
 let aiN = 0, aggN = 0;
 const agg = aggregated();
 for (const ai of [...new Set(anim.sets.map((s) => s.ai))].sort()) {
-  const f = path.join(PACKS, `${ai}.i3Pack`);
+  const f = packPath(`${ai}.i3Pack`);
   const d = fs.existsSync(f) ? fs.readFileSync(f) : null;
   const st = d ? aiSounds(d) : {};
   // own AI states (merged over scenes like export-weapon-anim readWeaponAI)

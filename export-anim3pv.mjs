@@ -11,8 +11,8 @@
 // with the state's blend-in time and clip duration. weapon.pef LinkedToCharaAI (the 2017 pef when the weapon exists
 // there, tools/pef-cross.mjs) links each weapon to its AI, so the upper body plays the weapon's own reload/change/attack clips.
 //
-// Source: PBCross only (Clients/PBCross/Chara/<Name>/<Name>.I3CHR + Chara_<Name>_*.i3AnimPack). Upper and lower trees come
-// from the same I3CHR, read with readCharAI2017 (the 3.123 reader finds 1 upper tree in Cross, this one 159). No fallback client.
+// Source: Chara/<Name>/<Name>.I3CHR + Chara_<Name>_*.i3AnimPack of every content client (lib/chara-sources.mjs: V3.24 wins a
+// shared AI or clip; --client <key> reads one client). Upper and lower trees come from the same I3CHR, read with readCharAI2017 (the 3.123 reader finds 1 upper tree in Cross, this one 159). No fallback client.
 //
 // Output (loaded lazily by src/game/charAnimLib.ts):
 //   index.json   { lower: {Stand, Sit}, ai: {<AI>: {driver, stances: {AttackIdle, Zoom}}}, weapons: {<itemId>: <AI>},
@@ -20,17 +20,16 @@
 //   <dir>.glb    one animation-only GLB per clip folder (e.g. AssultRifle_AK47.glb): nodes = skeleton bone names,
 //                clips named by key "<Folder>/<Sub>/<Clip>" (path under Chara/<Name>/3PV/, no extension).
 // Tracks are the same bone-local TRS as model.glb (tools/export-anim.mjs addClips), so the clips bind to its bones.
-import { assetPath, baseClient, clientPath } from './lib/paths.mjs';
+import { assetPath, baseClient } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readCharAI2017 } from './i3r2/charai-i3r2.mjs';
+import { charaDirs, mergedCharAI } from './lib/chara-sources.mjs';
 import { readAnimPack } from './i3r2/skin-anim.mjs';
 import { GLB, readGLB } from './i3r2/skin-glb.mjs';
 import { addClips } from './export-anim.mjs';
 import { pefById } from './pef-cross.mjs';
 
-const GAME = clientPath(baseClient('cross')); // Cross by default (--client <key> reads that client's chars); no fallback
 const ASSETS = assetPath();
 
 /**
@@ -77,9 +76,9 @@ const CLASS_GROUPS = {
 
 /** weapon -> 3PV AI resolution (pure, no clip reading). `upper` = merged trees, 2017 entries win on the same key. */
 export function resolve3pv(name = 'SWAT_Male') {
-  const tree3 = readCharAI2017(path.join(GAME, 'Chara', name, `${name}.I3CHR`))['3pv'];
-  const upper = tree3.upper, aiSource = {};
-  for (const k of Object.keys(upper)) aiSource[k] = 'Cross';
+  // every content client's tree, V3.24 winning on shared AIs (lib/chara-sources.mjs); aiSource = the client of each tree
+  const T = mergedCharAI(name), tree3 = T['3pv'];
+  const upper = tree3.upper, aiSource = { ...T.aiSource['3pv'] };
   // norm(weapon AI) -> ["Group/Weapon", ...] (case-insensitive AI names: "vz52" = "Vz52", AUG_A3 = AUG-A3)
   const byAiName = new Map();
   for (const [k, u] of Object.entries(upper)) {
@@ -125,10 +124,10 @@ export function resolve3pv(name = 'SWAT_Male') {
   return { tree3, upper, aiSource, weapons, names, fallback, zoomType, unlinked, catalog };
 }
 
-/** clip packs of one client: lower-cased clip key -> { P, i, key (pack spelling) } */
-function packIndex(dir, keyOf) {
+/** clip packs of the clients (winner first): lower-cased clip key -> { P, i, key (pack spelling) }; the first one holding a key wins */
+function packIndex(dirs, keyOf) {
   const where = new Map();
-  for (const f of fs.readdirSync(dir).filter((x) => /\.i3AnimPack$/i.test(x))) {
+  for (const dir of dirs) for (const f of fs.readdirSync(dir).filter((x) => /\.i3AnimPack$/i.test(x))) {
     let P;
     try { P = readAnimPack(path.join(dir, f)); } catch { continue; }
     P.entries.forEach((e, i) => { const key = keyOf(e.path), k = key.toLowerCase(); if (!where.has(k)) where.set(k, { P, i, key }); });
@@ -156,7 +155,7 @@ export function buildAnim3pv(name = 'SWAT_Male', { log = console.log } = {}) {
   const lower = Object.fromEntries(Object.entries(tree3.lower).map(([s, S]) => [s, slim(Object.fromEntries(Object.entries(S).filter(([k]) => !/^Death/.test(k))))]));
 
   // clips needed -> pack entries (PBCross packs only)
-  const where = packIndex(path.join(GAME, 'Chara', name), keyOf);
+  const where = packIndex(charaDirs(name).map((s) => s.dir), keyOf);
   const need = new Set(); // lower-cased clip keys
   for (const S of Object.values(lower)) for (const x of Object.values(S)) need.add(x.clip.toLowerCase());
   for (const a of Object.values(ai)) for (const S of Object.values(a.stances)) for (const x of Object.values(S)) need.add(x.clip.toLowerCase());
