@@ -24,7 +24,7 @@ As ferramentas são desenvolvidas no Windows. Usa-se o lançador `py` no Windows
 ## Instalação
 
 ```bash
-git clone https://github.com/LeandroDettmer/pb-extract-tools-public.git pb-extract-tools
+git clone https://github.com/jgenoss/pb-extract-tools-public.git pb-extract-tools
 cd pb-extract-tools
 npm install
 npm link          # opcional: deixa `pbx` disponível em qualquer pasta

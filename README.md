@@ -2,7 +2,7 @@
 
 Command line tools (`pbx`) that read **your own copy** of the Point Blank client folders, unpack the `.i3Pack` archives and export models, animations, sounds, textures and UI to open formats (GLB, JSON, OGG, PNG, DDS). It is a private study tool. This repository contains no game files.
 
-This is a fork of [LeandroDettmer/pb-extract-tools-public](https://github.com/LeandroDettmer/pb-extract-tools-public), used with [kruumy/point-blank-webport-mvm](https://github.com/kruumy/point-blank-webport-mvm). It adds the export of each map's sky scene (`sky/sky.glb`).
+This is a fork of [jgenoss/pb-extract-tools-public](https://github.com/jgenoss/pb-extract-tools-public), used with [kruumy/point-blank-webport-mvm](https://github.com/kruumy/point-blank-webport-mvm). It adds the export of each map's sky scene (`sky/sky.glb`).
 
 ## What it is
 
