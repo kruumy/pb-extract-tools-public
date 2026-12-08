@@ -24,7 +24,7 @@
 //   animations. Items whose _ResName_I3S is a texture-only pack are skins: listed in items[] of the base model and,
 //   with --skins, exported as <skin id>.glb = base geometry + the skin maps (texture_change_Weapon.json mapping).
 
-import { assetPath, baseClient, clientPath, extractedPath, packSources, pefDir, pefDirOf, rel, oldServerPathOpt, serverPathOpt } from './lib/paths.mjs';
+import { assetPath, baseClient, clientPath, packSources, pefDir, pefDirOf, rel, oldServerPathOpt, reportPath, serverPathOpt } from './lib/paths.mjs';
 import { contentWeapons } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -295,13 +295,25 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
     names.add(m[1]);
   }
   const byNorm = new Map([...names].map((n) => [norm(n), n]));
+  const bodyCache = new Map();
+  const body = (name) => {
+    // an exact pack name wins over the normalised lookup: AUG-A3 / AUG_A3 (24 such pairs) share one key, and the lookup alone
+    // always inspected the same file (the 313-byte AUG_A3 stub), never the real Weapon_AUG-A3 body
+    const n = names.has(name) ? name : byNorm.get(norm(name));
+    if (!n) return null;
+    if (!bodyCache.has(n)) bodyCache.set(n, { name: n, ...pickClient(`Weapon_${n}.i3Pack`, { lodSel: 'first' }) });
+    return bodyCache.get(n);
+  };
   const { items, tc, stats } = weaponTables();
   // texture-change skins with no pack of their own: Medical_Kit_PBNC6 (_ResName MedicalKit_PBNC6, no _ResName_I3S) exists only
-  // as a skin key under Medical_Kit/Medical_Kit.I3S in texture_change_Weapon.pef, so its model is that base .I3S
+  // as a skin key under Medical_Kit/Medical_Kit.I3S in texture_change_Weapon.pef, so its model is that base .I3S. A pack only
+  // another client has counts only with a body: V3.24's texture-only Weapon_FG42_Gold stays the skin of Cross' FG42 Gold
   for (const it of items) {
-    if (it.skin || byNorm.has(norm(it.res))) continue;
+    if (it.skin) continue;
     const base = Object.keys(tc).find((k) => Object.keys(tc[k]).some((x) => norm(x) === norm(it.res)));
-    if (base) { it.skin = it.res; it.res = base.split('/')[0]; it.packless = true; }
+    // body() parses the pack: only for a skin key whose own pack is another client's
+    if (!base || (byNorm.has(norm(it.res)) && (seen.get(norm(it.res)) === KEY || body(it.res)?.client))) continue;
+    it.skin = it.res; it.res = base.split('/')[0]; it.packless = true;
   }
   // packs unknown to the 2017 Weapon.pef (newer weapons): match the ItemStatistics.xml display name
   const statsByName = new Map();
@@ -314,15 +326,6 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
   for (const it of items) for (const r of [it.res, it.skin]) if (r) (resOf.get(norm(r)) || resOf.set(norm(r), []).get(norm(r))).push(it);
   const familyNames = [...new Set(items.map((i) => i.res))].sort((a, b) => b.length - a.length);
   // which packs have a plain body (probe lazily: only names in --only / all)
-  const bodyCache = new Map();
-  const body = (name) => {
-    // an exact pack name wins over the normalised lookup: AUG-A3 / AUG_A3 (24 such pairs) share one key, and the lookup alone
-    // always inspected the same file (the 313-byte AUG_A3 stub), never the real Weapon_AUG-A3 body
-    const n = names.has(name) ? name : byNorm.get(norm(name));
-    if (!n) return null;
-    if (!bodyCache.has(n)) bodyCache.set(n, { name: n, ...pickClient(`Weapon_${n}.i3Pack`, { lodSel: 'first' }) });
-    return bodyCache.get(n);
-  };
   const fallbackFiles = (name, res, exclude) => {
     const cands = [name];
     if (res && res !== name) cands.push(res);
@@ -532,7 +535,7 @@ async function main() {
   if (!doChars && !doWeapons) doChars = doWeapons = true;
   const log = console.log;
   if (!fs.existsSync(CLIENTS[0].pack)) { console.error(`pbx: PBCross Pack folder not found: ${CROSS.root}`); process.exit(2); }
-  const repFile = extractedPath('export-batch-report.json');
+  const repFile = reportPath('export-batch-report.json');
   let prevReport = {};
   try { prevReport = JSON.parse(fs.readFileSync(repFile, 'utf8')); } catch { /* first run */ }
   const report = { ...prevReport, generated: new Date().toISOString(), maxTex, only: only?.source || null }; // chars / weapons sections kept from the last run of each

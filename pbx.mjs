@@ -4,12 +4,13 @@
 //   pbx init --clients <dir>                      write pbx.config.json (once per machine). <dir> = Clients root or one client folder
 //   pbx doctor                                    Node, deps, ffmpeg, Python, clients, what each command group can run
 //   pbx [--clients|--out|--web|--server|--extracted|--snapshots|--logs <dir>] <group> <name> [args...]
-//   pbx export all [--client <key>] [--dry-run] [--from <step>] [--jobs N] [--plain] [--force] [--force-step <a,b>]   full pipeline; steps run N at a time
+//   pbx export all [--client <key> [--mod <id>]] [--dry-run] [--from <step>] [--jobs N] [--plain] [--force] [--force-step <a,b>]   full pipeline; steps run N at a time
 //                                                 (default: see DEFAULT_JOBS) once the steps they wait for are done. --jobs 1 = one at a time, in ALL order.
 //                                                 A step whose inputs and outputs did not change since its last good run is cached (lib/incremental.mjs).
 //                                                 --force reruns all, --force-step reruns the named ones. --dry-run shows [cached] or [run: reason]. Steps whose clients,
 //                                                 --web or --server are missing are skipped, say so. --client (or PB_BASE_CLIENT): that client's
 //                                                 pipeline, every base-client step reads it and the steps that need another client are left out.
+//                                                 --mod <id> (with --client <key>): that client as a theater mod of --web (mvm/mods/<id>), pruned against the base assets.
 //                                                 Terminal: a live table of the steps. --plain or a pipe: step lines. Each step's output: logs/export-all/<step>.log
 //   pbx menu                                      numbered menu over these commands, no typing ("PB Extract Tools.cmd" on Windows, "PB Extract Tools.sh" elsewhere)
 //   pbx help
@@ -23,6 +24,7 @@ import readline from 'node:readline';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pruneTree } from './lib/mod-json.mjs';
 import { contentFp, forget, loadHashes, loadState, overlaps, saveHashes, saveState, scriptFiles, sha, treeFp } from './lib/incremental.mjs';
 
 const TOOLS = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +52,7 @@ const { CLIENTS } = P;
 
 // file: relative to the repo root. needs: client keys the step reads. base: the script reads the base client (lib/paths.mjs
 // baseClient), so under export all --client <key> it needs <key> instead. web: needs --web (web app source). server: needs --server (server data). py: Python script.
+// content: reads the content clients (lib/paths.mjs packSources / contentClients) or only the assets folder: the steps of export all --mod.
 const CMDS = {
   unpack: {
     default: { file: 'i3pack/unpack.mjs', desc: 'extract .i3Pack files: <pack...> --out <dir>', needs: [] },
@@ -58,19 +61,19 @@ const CMDS = {
     default: { file: 'assets-snapshot.mjs', desc: 'copy assets the mass re-export rewrites (--restore to revert)', needs: [] },
   },
   export: {
-    batch: { file: 'export-batch.mjs', desc: 'chars + weapon models (+ --skins); models/index.json', needs: ['cross'], base: true },
-    avatar: { file: 'export-avatar.mjs', desc: 'part-built characters (Character.pef PartsList) merged into chars/<id>/model.glb (after batch)', needs: ['cross'] },
-    'model-dds': { file: 'export-model-dds.mjs', desc: 'DXT .dds next to model/char PNGs (after batch)', needs: [] },
-    anim3pv: { file: 'export-anim3pv.mjs', desc: '3rd-person clip library per char: chars/<id>/anim3pv', needs: ['cross'], base: true },
-    anim1pv: { file: 'export-anim1pv.mjs', desc: '1st-person arm clips per char/weapon: chars/<id>/anim1pv', needs: ['cross'] },
+    batch: { file: 'export-batch.mjs', desc: 'chars + weapon models (+ --skins); models/index.json', needs: ['cross'], content: true, base: true },
+    avatar: { file: 'export-avatar.mjs', desc: 'part-built characters (Character.pef PartsList) merged into chars/<id>/model.glb (after batch)', needs: ['cross'], content: true },
+    'model-dds': { file: 'export-model-dds.mjs', desc: 'DXT .dds next to model/char PNGs (after batch)', needs: [], content: true },
+    anim3pv: { file: 'export-anim3pv.mjs', desc: '3rd-person clip library per char: chars/<id>/anim3pv', needs: ['cross'], content: true, base: true },
+    anim1pv: { file: 'export-anim1pv.mjs', desc: '1st-person arm clips per char/weapon: chars/<id>/anim1pv', needs: ['cross'], content: true },
     'ui-idle': { file: 'export-ui-idle.mjs', desc: 'showroom idle clips per character family', needs: ['cross'], base: true },
-    'c5-bomb': { file: 'export-c5-bomb.mjs', desc: 'C5 brick GLBs + models/index.json entries (before weapon-anim)', needs: ['cross'], base: true },
-    'weapon-anim': { file: 'export-weapon-anim.mjs', desc: 'weapon own anim (mag, slide, hammer): weapons/anim/index.json. --list <ids>', needs: ['cross'], base: true },
-    weaponfx: { file: 'export-weaponfx.mjs', desc: 'weapon FX: weapons/fx/weaponfx.json (after weapons and props)', needs: ['cross'] },
+    'c5-bomb': { file: 'export-c5-bomb.mjs', desc: 'C5 brick GLBs + models/index.json entries (before weapon-anim)', needs: ['cross'], content: true, base: true },
+    'weapon-anim': { file: 'export-weapon-anim.mjs', desc: 'weapon own anim (mag, slide, hammer): weapons/anim/index.json. --list <ids>', needs: ['cross'], content: true, base: true },
+    weaponfx: { file: 'export-weaponfx.mjs', desc: 'weapon FX: weapons/fx/weaponfx.json (after weapons and props)', needs: ['cross'], content: true },
     fxmesh: { file: 'export-fxmesh.mjs', desc: 'mesh FX layers (shell casings) -> GLB', needs: ['cross'], base: true },
-    weapons: { file: 'export-weapons.mjs', desc: 'weapon data + SFX for the web client (pef + 3.123 packs; server ItemStatistics)', needs: ['br3123'], base: true, server: true },
+    weapons: { file: 'export-weapons.mjs', desc: 'weapon data + SFX for the web client (pef + 3.123 packs; server ItemStatistics)', needs: ['br3123'], content: true, base: true, server: true },
     'weapon-sfx': { file: 'export-weapons.mjs', desc: 'weapon sounds only, PBCross packs: weapons/sfx/index.json (guessed roles)', needs: ['cross'], defaultArgs: ['--sfx-only'] },
-    sfx: { file: 'export-sfx2017.mjs', desc: 'weapon sounds by name: weapons/sfx/pb2017.json (rewrites ai)', needs: ['cross'] },
+    sfx: { file: 'export-sfx2017.mjs', desc: 'weapon sounds by name: weapons/sfx/pb2017.json (rewrites ai)', needs: ['cross'], content: true },
     charsfx: { file: 'export-charsfx2017.mjs', desc: 'character / object / UI sounds: sfx/char', needs: ['cross'], base: true },
     announce: { file: 'export-announce2017.mjs', desc: 'kill-mark announce voice lines', needs: ['cross'], base: true },
     'c4-sfx': { file: 'export-c4-sfx.mjs', desc: 'C4 (bomb mode) sounds', needs: ['cross'], base: true },
@@ -78,18 +81,18 @@ const CMDS = {
     'radio-voice': { file: 'export-radio-voice.mjs', desc: 'radio chat voice lines: sfx/radio', needs: ['cross'], base: true },
     ambient: { file: 'export-ambient2017.mjs', desc: 'map ambient sounds: maps/<map>/ambient.json', needs: ['cross'] },
     'sound-rsc': { file: 'export-sound-rsc.mjs', desc: 'per-sound volume/distance table (src write with --web, else out/generated)', needs: ['cross'], base: true },
-    headgear: { file: 'export-headgear.mjs', desc: 'head accessories (masks, berets, helmets) GLBs', needs: ['cross'], web: true, base: true },
-    ragdoll: { file: 'export-ragdoll.mjs', desc: 'death ragdoll data: chars/<id>/ragdoll.json', needs: [] },
-    maps: { file: 'export-maps-2017.mjs', desc: 'all playable maps (PBCross only): visual + collision + maps/index.json', needs: ['cross'] },
+    headgear: { file: 'export-headgear.mjs', desc: 'head accessories (masks, berets, helmets) GLBs', needs: ['cross'], content: true, web: true, base: true },
+    ragdoll: { file: 'export-ragdoll.mjs', desc: 'death ragdoll data: chars/<id>/ragdoll.json', needs: [], content: true },
+    maps: { file: 'export-maps-2017.mjs', desc: 'all playable maps (PBCross only): visual + collision + maps/index.json', needs: ['cross'], content: true },
     visual: { file: 'export-visual.mjs', desc: 'one map render scene -> visual.glb (+ args: <Map>)', needs: ['cross'], base: true },
     collision: { file: 'export-collision.mjs', desc: 'one map collision -> collision.glb/json (--out DIR)', needs: ['cross'], base: true },
-    surfaces: { file: 'export-surfaces.mjs', desc: 'per-shape impact surface -> surfaces.json (needs collision)', needs: [], base: true },
-    lighting: { file: 'export-lighting.mjs', desc: 'per-map lighting.json', needs: ['cross'], base: true },
-    'env-ref': { file: 'export-env-ref.mjs', desc: 'reflection cubemap env_ref.dds (needs lighting)', needs: [] },
-    props: { file: 'export-props.mjs', desc: 'GINS props: objects/<id>.glb + maps/<map>/props.json', needs: ['cross'], base: true },
-    'map-dds': { file: 'export-map-dds.mjs', desc: 'DXT tex/<name>.dds next to map PNGs (after maps)', needs: ['cross'], base: true },
-    bombsites: { file: 'export-bombsites.mjs', desc: 'bomb mission sites A/B per stage: cross/maps/bombsites.json', needs: ['cross'] },
-    navgraph: { file: 'bake-navgraph.mjs', desc: 'bot nav graph: maps/<map>/navgraph.bin (after maps; loads web src)', needs: [], web: true },
+    surfaces: { file: 'export-surfaces.mjs', desc: 'per-shape impact surface -> surfaces.json (needs collision)', needs: [], content: true, base: true },
+    lighting: { file: 'export-lighting.mjs', desc: 'per-map lighting.json', needs: ['cross'], content: true, base: true },
+    'env-ref': { file: 'export-env-ref.mjs', desc: 'reflection cubemap env_ref.dds (needs lighting)', needs: [], content: true },
+    props: { file: 'export-props.mjs', desc: 'GINS props: objects/<id>.glb + maps/<map>/props.json', needs: ['cross'], content: true, base: true },
+    'map-dds': { file: 'export-map-dds.mjs', desc: 'DXT tex/<name>.dds next to map PNGs (after maps)', needs: ['cross'], content: true, base: true },
+    bombsites: { file: 'export-bombsites.mjs', desc: 'bomb mission sites A/B per stage: cross/maps/bombsites.json', needs: ['cross'], content: true },
+    navgraph: { file: 'bake-navgraph.mjs', desc: 'bot nav graph: maps/<map>/navgraph.bin (after maps; loads web src)', needs: [], web: true, content: true },
     missions: { file: 'export-missions.mjs', desc: 'mission cards -> src/lobby/core/missionData.ts (out/generated without --web)', needs: ['cross'], web: true, server: true },
     titles: { file: 'export-titles.mjs', desc: 'designation table -> src/lobby/core/titleData.ts (out/generated without --web)', needs: ['cross'], server: true },
     ai: { file: 'export-ai.mjs', desc: 'PBCross bot table -> src/game/data/aiCharacter.json (out/generated without --web)', needs: ['cross'], web: true },
@@ -109,7 +112,7 @@ const CMDS = {
     'hud-2017': { file: 'ui-export/hud-2017.mjs', desc: 'in-game HUD textures + minimaps: --check', needs: ['kaybo', 'br3123'] },
     'hud-countdown': { file: 'ui-export/hud-countdown.mjs', desc: 'round countdown digits', needs: ['portable'] },
     'respawn-result': { file: 'ui-export/respawn-result-2017.mjs', desc: 'Respawn_Result.gui -> i3Gui tree + atlases', needs: ['kaybo'] },
-    'cross-hud': { file: 'ui-export/cross-hud.mjs', desc: 'battle HUD sheets, kill icons, minimaps from the Cross client only -> ui/cross-hud/', needs: ['cross'], base: true },
+    'cross-hud': { file: 'ui-export/cross-hud.mjs', desc: 'battle HUD sheets, kill icons, minimaps from the Cross client only -> ui/cross-hud/', needs: ['cross'], content: true, base: true },
     'cross-scenes': { file: 'ui-export/cross-scenes.mjs', desc: 'Cross UI_Temp scenes + art (vote HUD...) -> ui/scenes/cross, ui/atlas/cross', needs: ['cross'] },
     'cross-loading': { file: 'ui-export/cross-loading.mjs', desc: 'Cross battle loading art (per-map load_<Map>_*) -> ui/cross/loading/', needs: ['cross'], base: true },
     'cross-brand': { file: 'ui-export/cross-brand.mjs', desc: 'Cross exe window icon (icon.png/icon.ico) + POINT BLANK wordmark (logo.png) -> ui/cross/brand/', needs: ['cross'] },
@@ -119,26 +122,26 @@ const CMDS = {
     'cross-ui': { file: 'export-classic-ui.mjs', desc: 'Cross i3Gui windows -> ui/cross', needs: ['cross'], defaultArgs: ['--client', 'cross'] },
     'epic-brand': { file: 'export-epic-brand.mjs', desc: 'EpicBlackout branding images -> epic-brand/', needs: ['blackout'] },
     clanmark: { file: 'export-clanmark.mjs', desc: 'clan mark atlas -> ui/clanmark/', needs: ['cross'], base: true },
-    'cross-icons': { file: 'export-cross-icons.mjs', desc: 'Cross item/map/card icons -> ui/cross/icons/ (web ids from cross-icons-web-ids.json)', needs: ['cross'], base: true },
+    'cross-icons': { file: 'export-cross-icons.mjs', desc: 'Cross item/map/card icons -> ui/cross/icons/ (web ids from cross-icons-web-ids.json)', needs: ['cross'], content: true, base: true },
     'cross-bgm': { file: 'export-cross-bgm.mjs', desc: 'Cross lobby BGM -> sfx/cross/*.ogg', needs: ['cross'], base: true },
     'cross-showroom': { file: 'export-cross-showroom.mjs', desc: 'Cross 3D showroom -> ui/cross/showroom/', needs: ['cross'], base: true },
     fonts: { file: 'ui-export/cross-fonts.mjs', desc: 'Cross UI fonts (Font/Gunplay.ttf) -> ui/fonts/', needs: ['cross'], base: true },
   },
   sound: {
-    convert: { file: 'wav-to-ogg.mjs', desc: 'make x.ogg twin for every wav in --out (convertWavs)', needs: [] },
+    convert: { file: 'wav-to-ogg.mjs', desc: 'make x.ogg twin for every wav in --out (convertWavs)', needs: [], content: true },
     verify: { file: 'verify-ogg.mjs', desc: 'check every wav vs its ogg twin + ambient loops (--loops: loops only)', needs: [] },
   },
   verify: {
     assets: { file: 'assets-verify.mjs', desc: 'index + GLB regressions vs snapshot (exit 1 on regression)', needs: [] },
     skins: { file: 'verify-skins.mjs', desc: 'skinned GLB: bind pose vs raw mesh, weights/IBM, animated stretch/spikes (exit 1 on fail)', needs: [] },
-    'audit-weapons': { file: 'audit-weapons-cross.mjs', desc: 'which weapons are complete in the PBCross export', needs: ['cross'] },
+    'audit-weapons': { file: 'audit-weapons-cross.mjs', desc: 'which weapons are complete in the PBCross export', needs: ['cross'], content: true },
     'audit-charas': { file: 'audit-charas-cross.mjs', desc: 'which chars / equip parts are complete (Cross export)', needs: ['cross'], web: true },
     'audit-items-cross': { file: 'audit-items-cross.mjs', desc: 'which item-tab shop items are complete (Cross Goods.pef + icon + name) -> ui/complete-items-cross.json', needs: ['cross'], base: true },
     'audit-items': { file: 'audit-items-2017.mjs', desc: 'which shop items are complete', needs: ['kaybo'], web: true },
     'audit-weapon-anim': { file: 'audit-weapon-anim.mjs', desc: 'weapon anim states vs weaponAnim.ts (--all)', needs: [] },
   },
   re: {
-    'cross-pef': { file: 'pef/export-cross.mjs', desc: 'PBCross Script.i3Pack -> extracted/pef-cross/br + assets cross/config/character.json (before weapons, bombsites)', needs: ['cross'] },
+    'cross-pef': { file: 'pef/export-cross.mjs', desc: 'PBCross Script.i3Pack -> extracted/pef-cross/br + assets cross/config/character.json (before weapons, bombsites)', needs: ['cross'], content: true },
     fpscam: { file: 'camera/bake-fpscam.mjs', desc: 'bake 1PV camera pivot -> generated pbFpsCam.generated.ts (PBCross chars)', needs: ['cross'] },
     'pef-config': { file: 'pef/extract-config.mjs', desc: '2017 Script.i3Pack -> extracted/pef2017/', needs: ['kaybo'] },
     'pef-json': { file: 'pef/pef2json.mjs', desc: '.pef (i3RegistrySet) -> JSON', needs: [] },
@@ -224,14 +227,15 @@ const ALL = [
 ];
 
 // What each ALL step writes, for the cache (export all skips a step whose outputs changed). Plain = under --out; ext: = --extracted;
+// rep: = a step report (lib/paths.mjs reportPath: a mod run's own);
 // gen: = generatedPath (web src with --web, else out/generated). Folders, not files, unless a file is named. Unsure = the parent folder.
 const OUT = {
   'cross-pef': ['ext:pef-cross', 'cross/config'],
   ai: ['gen:game/data/aiCharacter.json'],
   snapshot: [],
-  batch: ['chars', 'weapons/models', 'ext:export-batch-report.json'],
+  batch: ['chars', 'weapons/models', 'rep:export-batch-report.json'],
   'c5-bomb': ['weapons/models'],
-  'model-dds': ['chars', 'weapons/models', 'ext:export-batch-report.json'], // runs export-batch.mjs chars weapons --skins: its report too
+  'model-dds': ['chars', 'weapons/models', 'rep:export-batch-report.json'], // runs export-batch.mjs chars weapons --skins: its report too
   weapons: ['cross/weapons', 'weapons/sfx', 'chars/swat_male/anim1pv', 'gen:weapons/pbFamilyDefaults.ts'],
   avatar: ['chars'],
   anim3pv: ['chars'],
@@ -449,6 +453,7 @@ const LABEL = { script: 'script changed', args: 'args changed', settings: 'setti
 // Absolute path of an OUT entry (see OUT).
 const outPath = (o) => {
   if (o.startsWith('ext:')) return P.extractedPath(o.slice(4));
+  if (o.startsWith('rep:')) return P.reportPath(o.slice(4));
   if (o.startsWith('gen:')) return P.settings.web ? path.join(P.settings.web, 'src', o.slice(4)) : P.assetPath('generated', o.slice(4));
   return P.assetPath(o);
 };
@@ -514,13 +519,52 @@ function planRun(list, info, state, forced, forceSteps) {
   return why;
 }
 
+// export all --mod: the mod's assets from the staging export, without what equals the base assets (the mod keeps what it adds
+// or changes), then a mod.json if the mod has none yet
+function finishMod(mod, modClient, baseAssets) {
+  const c = pruneTree(P.settings.assets, baseAssets, P.modPath(mod, 'assets'), P.extractedPath('mods', mod, 'written.json'));
+  console.log(`\nmod ${mod}: ${c.added} files the base lacks, ${c.replaced} that replace the base's, ${c.json} JSON files cut to what they add or change; ${c.same} equal to the base's left out, ${c.stale} the previous run wrote removed (files it never wrote stay)`);
+  if (c.lists.length) console.log(`mod ${mod}: lists it replaces whole ("$replace"): ${c.lists.join(', ')}`);
+  const manifest = P.modPath(mod, 'mod.json');
+  if (fs.existsSync(manifest)) return;
+  const label = CLIENTS[modClient].label;
+  fs.writeFileSync(manifest, `${JSON.stringify({
+    name: label, version: new Date().toISOString().slice(0, 10), author: 'pbx export all',
+    description: `What ${label} adds to or changes in Point Blank Cross: maps, characters, weapons and their animations, sounds and icons.`,
+    client: modClient,
+  }, null, 2)}\n`);
+  console.log(`mod ${mod}: wrote ${manifest}`);
+}
+
 async function exportAll(args) {
   const dry = args.includes('--dry-run');
   const plain = args.includes('--plain');
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] ?? die(`${k} needs a value`) : null; };
   const from = opt('--from');
+  // --mod <id> --client <key>: a theater mod of the web app from that client. The content steps read the base client (cross) and
+  // <key> (PB_MOD_CLIENT) into <web>/mvm/mods/<id>/assets; then everything equal to the base assets is pruned
+  // (lib/mod-json.mjs), so the mod holds what it adds or changes. The base assets must be exported first.
+  const mod = opt('--mod');
+  const modClient = mod ? opt('--client') : null;
+  const baseAssets = P.settings.assets; // in a mod run, the base the mod is pruned against
+  if (mod) {
+    if (!/^[\w][\w.-]{0,63}$/.test(mod)) die(`--mod ${mod}: a folder name (letters, digits, _ . -)`);
+    if (!modClient || !CLIENTS[modClient] || modClient === 'cross') die(`--mod needs --client <key>, the client the mod comes from (not cross, the base), one of: ${Object.keys(CLIENTS).filter((k) => k !== 'cross').join(' ')}`);
+    if (!P.settings.web) die('--mod needs --web <dir> (the web app the mod is for)');
+    if (!P.clientStatus(modClient).found) die(`${CLIENTS[modClient].label} not found (${P.clientStatus(modClient).dir ?? 'clients not set'})`);
+    if (!fs.existsSync(path.join(P.settings.assets, 'chars', 'index.json'))) die(`--mod prunes against the base assets: export them first (${P.settings.assets})`);
+    delete process.env.PB_BASE_CLIENT;
+    process.env.PB_MOD_CLIENT = modClient;
+    process.env.PB_MOD = mod;
+    process.env.PB_BASE_ASSETS = baseAssets;
+    // the steps write the full merged export to a staging folder that pbx never edits (so its cache stays valid and a
+    // rerun prunes the same input); finishMod writes the mod's assets from it
+    process.env.PB_ASSETS = P.settings.assets = P.extractedPath('mods', mod, 'assets');
+    fs.mkdirSync(P.settings.assets, { recursive: true });
+  }
   // --client <key>: the children read it through PB_BASE_CLIENT (lib/paths.mjs baseClient)
-  const client = opt('--client') ?? process.env.PB_BASE_CLIENT ?? null;
+  // a mod run reads the base client (cross) in every base-client step, as `export all --client cross`
+  const client = mod ? 'cross' : opt('--client') ?? process.env.PB_BASE_CLIENT ?? null;
   if (client && !CLIENTS[client]) die(`--client ${client}: unknown client key, one of: ${Object.keys(CLIENTS).join(' ')}`);
   if (client) process.env.PB_BASE_CLIENT = client;
   // base-client steps write the shared out/ folders (chars, maps, sfx, ui/...): another client needs its own --out, or it overwrites Cross output
@@ -530,10 +574,16 @@ async function exportAll(args) {
   const jobs = jobsArg === null ? DEFAULT_JOBS : Number(jobsArg);
   if (!Number.isInteger(jobs) || jobs < 1) die(`--jobs needs a whole number >= 1, got "${jobsArg}"`);
   process.env.PB_JOBS ??= String(Math.max(2, Math.floor(CORES / jobs)));
-  const again = `pbx export all${client ? ` --client ${client}` : ''}`;
+  const again = `pbx export all${mod ? ` --client ${modClient} --mod ${mod}` : client ? ` --client ${client}` : ''}`;
   // a client's pipeline leaves out the steps that read another client (they cannot come from that client)
-  const out = client ? ALL.filter(([, ref]) => stepNeeds(stepCmd(ref), client).some((k) => k !== client)) : [];
-  const steps = ALL.filter((s) => !out.includes(s));
+  const out = client && !mod ? ALL.filter(([, ref]) => stepNeeds(stepCmd(ref), client).some((k) => k !== client)) : [];
+  // a mod's pipeline: the content steps, with cross-pef for the base (cross/config, which headgear reads) and for the mod's client
+  // (extracted/pef-<key>). The base pipeline's snapshot gate (after the pef tables) is not in a mod run: its waiters wait for both pef steps.
+  const steps = mod
+    ? ALL.filter(([, ref]) => stepCmd(ref).content).flatMap(([n, ref, a, after = []]) => (n === 'cross-pef'
+      ? [[n, ref, a, after], ['cross-pef-mod', ref, ['--client', modClient], []]]
+      : [[n, ref, a, after.flatMap((d) => (d === 'snapshot' ? ['cross-pef', 'cross-pef-mod'] : [d]))]]))
+    : ALL.filter((s) => !out.includes(s));
   const start = from ? steps.findIndex(([n]) => n === from) : 0;
   if (start < 0) die(`unknown step "${from}" (names: ${again} --dry-run)`);
   if (out.length) console.log(`${CLIENTS[client].label} pipeline, left out (need another client): ${out.map(([n, ref]) => `${n} [${stepCmd(ref).needs.join(',')}]`).join(', ')}\n`);
@@ -545,9 +595,11 @@ async function exportAll(args) {
   const forced = args.includes('--force');
   const forceSteps = new Set((opt('--force-step') ?? '').split(',').filter(Boolean));
   for (const n of forceSteps) if (!ALL.some(([m]) => m === n)) die(`--force-step: unknown step "${n}"`);
-  const stateFile = P.extractedPath('.pbx-state.json');
+  // a mod keeps its own cache: its runs never invalidate the base's
+  const tag = mod ? `-mod-${mod}` : '';
+  const stateFile = P.extractedPath(`.pbx-state${tag}.json`);
   const state = loadState(stateFile);
-  loadHashes(P.extractedPath('.pbx-hashes.json'));
+  loadHashes(P.extractedPath(`.pbx-hashes${tag}.json`));
   const info = list.map(([name, ref, a]) => (blockedBy(stepCmd(ref), client) ? null : stepInfo(name, ref, a, client)));
   const why = planRun(list, info, state, forced, forceSteps);
   saveHashes();
@@ -568,7 +620,7 @@ async function exportAll(args) {
   }
   // live table on a terminal (PBX_FORCE_TTY=1 forces it, for a test through a pipe). Ctrl+C stops the steps; the cursor comes back on any exit
   const t0 = Date.now();
-  const live = !plain && (process.stdout.isTTY || process.env.PBX_FORCE_TTY === '1') ? { title: `pbx export all${client ? ` --client ${client}` : ''} --jobs ${jobs}`, t0 } : null;
+  const live = !plain && (process.stdout.isTTY || process.env.PBX_FORCE_TTY === '1') ? { title: `${again} --jobs ${jobs}`, t0 } : null;
   if (live) {
     process.on('exit', () => fs.writeSync(1, '\x1b[?25h'));
     process.once('SIGINT', () => { killKids(); process.exit(130); });
@@ -591,6 +643,7 @@ async function exportAll(args) {
     if (live) console.error(`\nlast 30 lines of ${P.logsPath('export-all', `${failed.name}.log`)}:\n${tailLog(P.logsPath('export-all', `${failed.name}.log`))}\n`);
     die(`step "${failed.name}" failed (exit ${failed.st}). Fix it, then resume: ${again} --from ${failed.name}`);
   }
+  if (mod) finishMod(mod, modClient, baseAssets);
   const n = list.length;
   console.log(`\nexport all: ${n - skipped.length - cached} run OK, ${cached} cached${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''}. ${((Date.now() - t0) / 1000).toFixed(1)} s wall, --jobs ${jobs}, PB_JOBS ${process.env.PB_JOBS}.`);
   if (!hadBaseline) console.log('assets-verify: no baseline (assets folder was empty before the export): nothing was compared. Run again to get the regression gate.');
@@ -684,7 +737,7 @@ function help() {
     'pbx init --clients <dir> [--out <dir>] [--web <dir>] [--server <dir>] [--client <key>=<dir>]   write pbx.config.json',
     'pbx doctor                                  check the machine and what each command group can run',
     'pbx [--clients|--out|--web|--server|--extracted|--snapshots|--logs <dir>] <group> <name> [args]',
-    'pbx export all [--client <key>] [--dry-run] [--from <step>] [--jobs N] [--plain] [--force] [--force-step a,b]  full pipeline (N steps at once, deps in ALL; --jobs 1 = in order; skips steps with missing clients, --web or --server; unchanged steps are [cached]; terminal: live table; logs/export-all/)',
+    'pbx export all [--client <key> [--mod <id>]] [--dry-run] [--from <step>] [--jobs N] [--plain] [--force] [--force-step a,b]  full pipeline (N steps at once, deps in ALL; --jobs 1 = in order; skips steps with missing clients, --web or --server; unchanged steps are [cached]; terminal: live table; logs/export-all/)',
     'pbx menu                                    numbered menu over these commands (PB Extract Tools.cmd / .sh, npm run menu)',
     '',
   ];

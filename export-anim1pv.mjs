@@ -20,7 +20,7 @@ import { assetPath, baseClient } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { charaDirs, mergedCharAI } from './lib/chara-sources.mjs';
+import { charaDirs, linkOf, mergedCharAI } from './lib/chara-sources.mjs';
 import { readAnimPack } from './i3r2/skin-anim.mjs';
 import { GLB, readGLB } from './i3r2/skin-glb.mjs';
 import { addClips } from './export-anim.mjs';
@@ -69,7 +69,7 @@ const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 export function resolve1pv(name = 'SWAT_Male') {
   // every content client's tree, V3.24 winning on shared AIs (lib/chara-sources.mjs)
   const dirs = charaDirs(name).map((s) => s.dir);
-  const U = mergedCharAI(name)['1pv'].upper;
+  const T = mergedCharAI(name), U = T['1pv'].upper;
   const byAiName = new Map();
   for (const [k, u] of Object.entries(U)) { const n = norm(u.weapon); if (!byAiName.has(n)) byAiName.set(n, []); byAiName.get(n).push(k); }
   const hasIdle = (k) => !!(U[k]?.stances.AttackIdle?.Idle?.clip || U[k]?.stances.AttackIdle?.RightIdle?.clip);
@@ -79,7 +79,7 @@ export function resolve1pv(name = 'SWAT_Male') {
   const weapons = {}, names = {}, fallback = {}, zoomType = {};
   for (const w of catalog) {
     const p = byId.get(w.id);
-    const linked = p?.linked;
+    const linked = linkOf(p, T);
     // no pef block (SCAR-H LB sniper / Std Sil are catalog-only): the AI of the same name
     const cands = (linked ? byAiName.get(norm(linked)) : p ? null : byAiName.get(norm(w.name))) ?? [];
     let ai = null;

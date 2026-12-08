@@ -24,7 +24,7 @@ import { assetPath, baseClient } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { charaDirs, mergedCharAI } from './lib/chara-sources.mjs';
+import { charaDirs, linkOf, mergedCharAI } from './lib/chara-sources.mjs';
 import { readAnimPack } from './i3r2/skin-anim.mjs';
 import { GLB, readGLB } from './i3r2/skin-glb.mjs';
 import { addClips } from './export-anim.mjs';
@@ -101,7 +101,7 @@ export function resolve3pv(name = 'SWAT_Male') {
   const weapons = {}, names = {}, fallback = {}, zoomType = {}, unlinked = new Map();
   for (const w of catalog) {
     const p = byId.get(w.id);
-    const linked = p?.linked;
+    const linked = linkOf(p, T);
     // no pef block: by weapon name, as export-anim1pv.mjs resolve1pv (SCAR-H Std Sil, MGL-32, MiniAxe...)
     let ai = linked ? resolveAI(linked, p.cls) : p ? null : (byAiName.get(norm(w.name)) ?? [])[0] ?? null;
     const dual = DUAL_CLASSES.includes(w.className);

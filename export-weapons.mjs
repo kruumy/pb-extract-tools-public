@@ -299,8 +299,8 @@ function exportData(packKeys) {
   }
   const animN = attachAnimTimes(weapons);
   const json = {
-    source: 'ItemStatistics.xml (id, name, damage, range, ammo) + pb.* from extracted/pef-cross/br/Weapon.json (PBCross, pb.src pef-cross:); '
-      + 'weapons only V3.24 has: every value from extracted/pef-v324/br/Weapon.json (client v324, pb.src pef-v324:)',
+    source: 'ItemStatistics.xml (id, name, damage, range, ammo) + pb.* from extracted/pef-cross/br/Weapon.json (PBCross, pb.src pef-cross:)'
+      + [...new Set(weapons.map(w => w.client).filter(Boolean))].map(c => `; weapons only ${c} has: every value from extracted/pef-${c}/br/Weapon.json (client ${c}, pb.src pef-${c}:)`).join(''),
     generated: new Date().toISOString(),
     units: {
       range: 'meters (server rejects hits farther than Range)', damage: 'HP; non-head capped by server at damage*1.3',

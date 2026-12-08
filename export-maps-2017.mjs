@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Batch export of every playable map of the content clients + maps/index.json. Cross is the base: a map Cross has comes from
-// Cross; the other clients (lib/paths.mjs CONTENT_CLIENTS) add only the maps it lacks. A client that is not there adds nothing.
+// Cross; in mod mode the mod's client (lib/paths.mjs contentClients) adds only the maps it lacks. A client that is not there adds nothing.
 //
 //   node export-maps-2017.mjs [Map ...] [--index-only] [--client <key>] [--jobs N]   (--client: that client's maps only)
 //

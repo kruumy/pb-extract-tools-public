@@ -23,11 +23,17 @@ const ji = args.indexOf('--jobs');
 const jobs = (ji >= 0 && Number(args[ji + 1])) || Number(process.env.PB_JOBS) || Math.min(4, os.availableParallelism()); // pbx sets PB_JOBS
 const maps = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--jobs');
 
-const { installNodeEnv, buildNodeLevel, availableMaps, PUBLIC } = await import(pathToFileURL(webPath('src/game/dev/navLevel.node.ts')).href);
+const { installNodeEnv, buildNodeLevel, availableMaps, ASSETS, BASE_ASSETS } = await import(pathToFileURL(webPath('src/game/dev/navLevel.node.ts')).href);
 installNodeEnv();
 
+// the web app's node harness reads the maps (its public/assets, or PB_ASSETS over PB_BASE_ASSETS for a theater mod): the graph
+// goes into the root it read them from
+const outOf = (map) => path.join(ASSETS, 'maps', map, 'navgraph.bin');
+// a theater mod (pbx export all --mod) bakes only maps the base export has no graph for
+const inBase = (map) => !!BASE_ASSETS && fs.existsSync(path.join(BASE_ASSETS, 'maps', map, 'navgraph.bin'));
+
 async function bakeOne(map) {
-  const out = path.join(PUBLIC, 'assets/maps', map, 'navgraph.bin');
+  const out = outOf(map);
   const { NavGraph } = await import(pathToFileURL(webPath('src/game/navGraph.ts')).href);
   const lvl = await buildNodeLevel(map);
   const { bounds, spawns } = lvl.meta;
@@ -44,7 +50,7 @@ async function bakeOne(map) {
 
 if (all) {
   const list = await availableMaps();
-  const todo = list.filter((m) => force || !fs.existsSync(path.join(PUBLIC, 'assets/maps', m, 'navgraph.bin')));
+  const todo = list.filter((m) => !inBase(m) && (force || !fs.existsSync(outOf(m))));
   console.log(`baking ${todo.length} of ${list.length} maps, ${jobs} at a time`);
   const results = [];
   let next = 0;

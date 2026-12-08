@@ -112,7 +112,7 @@ Each row is one command. "Needs" lists the clients it reads, and whether it need
 | `pbx export props` | GINS props: `objects/<id>.glb` and `maps/<map>/props.json` | Cross (`--client`) | `pbx export props` |
 | `pbx export map-dds` | DXT `tex/<name>.dds` next to map PNGs (after maps) | Cross (`--client`) | `pbx export map-dds` |
 | `pbx export bombsites` | bomb sites A/B per stage: `cross/maps/bombsites.json` | Cross | `pbx export bombsites` |
-| `pbx export navgraph` | bot navigation graph: `maps/<map>/navgraph.bin` (after maps) | `--web` | `pbx --web D:\web-app export navgraph` |
+| `pbx export navgraph` | bot navigation graph: `maps/<map>/navgraph.bin` (after maps; into `PB_ASSETS`, reading it over `PB_BASE_ASSETS` when set) | `--web` | `pbx --web D:\web-app export navgraph` |
 | `pbx export missions` | mission cards to `missionData.ts` (in `out/generated` without `--web`) | Cross, `--web`, `--server` | `pbx --web D:\web-app --server D:\game-server export missions` |
 | `pbx export titles` | designation table to `titleData.ts` (same rule) | Cross, `--server` | `pbx export titles` |
 | `pbx export ai` | Cross bot table to `aiCharacter.json` (in `out/generated` without `--web`) | Cross, `--web` | `pbx --web D:\web-app export ai` |
@@ -147,7 +147,7 @@ Each row is one command. "Needs" lists the clients it reads, and whether it need
 | `pbx sound verify` | check each `.wav` against its `.ogg` twin + ambient loops (`--loops`: loops only) | none | `pbx sound verify` |
 | `pbx verify assets` | index and GLB regressions against the snapshot (exit 1 on regression; `--clean` deletes the snapshot on a pass, as `export all` does) | none | `pbx verify assets` |
 | `pbx verify skins` | skinned GLB check: bind pose vs raw mesh, weights, animated stretch (exit 1 on fail) | none | `pbx verify skins` |
-| `pbx verify audit-weapons` | which weapons are complete in the content-client export (Cross, V3.24) | Cross | `pbx verify audit-weapons` |
+| `pbx verify audit-weapons` | which weapons are complete in the content-client export (Cross, plus the mod's client under `--mod`) | Cross | `pbx verify audit-weapons` |
 | `pbx verify audit-charas` | which characters and equipment parts are complete | Cross, `--web` | `pbx --web D:\web-app verify audit-charas` |
 | `pbx verify audit-items-cross` | which item-tab shop items are complete with the Cross export -> `ui/complete-items-cross.json` | Cross (`--client`) | `pbx verify audit-items-cross` |
 | `pbx verify audit-items` | which shop items are complete | 2017, `--web` | `pbx --web D:\web-app verify audit-items` |
@@ -202,13 +202,28 @@ The model exporters (`export batch`, `export headgear`, `export model-dds`) writ
 | `portable` | `Point-Blank-Portable\3-PointBlank` | Point Blank Portable 3.1 | round countdown HUD (`ui hud-countdown`) |
 | `hyper` | `Point Blank Hyper` | Point Blank Hyper | scoreboard rank icon (`ui hyper-rank`) |
 | `blackout` | `EpicBlackout` | EpicBlackout (2014) | classic UI windows and branding images (`ui classic-ui`, `ui epic-brand`) |
-| `v324` | `PB V3.24` | Point Blank V3.24 (TH) | read next to Cross when present (`lib/paths.mjs` `CONTENT_CLIENTS`): maps, whole-body characters (`export batch`) and part-built characters (`export avatar`, after `re cross-pef --client v324`); weapons it alone has (`lib/cross-weapons.mjs` `contentWeapons`: `export weapons`, `batch`, `anim1pv`/`anim3pv`, `sfx`, `weaponfx`, their icons in `ui cross-icons`). Cross wins a map, character or weapon id both have; a V3.24 weapon whose id Cross holds for another weapon gets a new id (number 900+). Animation sets and clips both clients have come from V3.24 |
+| `v324` | `PB V3.24` | Point Blank V3.24 (TH) | exported as a theater mod of the web app (`export all --client v324 --mod pb324`, see [Theater mods](#theater-mods-export-all---mod)), never into the base assets: maps, whole-body characters (`export batch`) and part-built characters (`export avatar`, after `re cross-pef --client v324`); weapons it alone has (`lib/cross-weapons.mjs` `contentWeapons`: `export weapons`, `batch`, `anim1pv`/`anim3pv`, `sfx`, `weaponfx`, their icons in `ui cross-icons`). Cross wins a map, character or weapon id both have; a V3.24 weapon whose id Cross holds for another weapon gets a new id (number 900+). Animation sets and clips both clients have come from V3.24 |
 
 The version is a guess from the folder. Confirm it in the game before you rely on an export. `pbx doctor` shows which folder each key points to.
 
 **Getting the client.** This repository does not include any client. To get a copy of Point Blank Cross, search YouTube for `PointBlank Cross`. Use only a copy you have the right to use, and place it under the clients root as `PBCross`. No download links are given here.
 
 **Other clients.** The tools were built and tested against Point Blank Cross. Other Point Blank clients use the same i3Engine formats, so they can be supported by adapting the tools. See [Other clients](#other-clients-not-cross) for what works today. AI coding assistants can help a lot: point them at this README, the commands, the pack formats and your client folder.
+
+## Theater mods (`export all --mod`)
+
+The base assets hold one client (Cross). Any other client goes into a theater mod of the web app: `<web>/mvm/mods/<id>/` (`lib/paths.mjs` `modPath`), which the web app's theater lays over its base assets at run time.
+
+```bash
+pbx export all --client cross                 # base first: <web>/public/assets
+pbx export all --client v324 --mod pb324      # then the mod: <web>/mvm/mods/pb324/assets + mod.json
+```
+
+- Only the steps marked `content: true` in `pbx.mjs` run. Their scripts read Cross and the mod's client (`PB_MOD_CLIENT`, `lib/paths.mjs` `contentClients` / `packSources`: a pack both have is read from Cross; a character AI tree or clip both have is V3.24's, `lib/chara-sources.mjs`) and write the full merged export to a staging folder, `extracted/mods/<id>/assets`. `re cross-pef` runs for the mod's client (`extracted/pef-<key>`).
+- Then `pruneTree` (`lib/mod-json.mjs`, the inverse of the web app's merge in `scripts/modMerge.ts`; change both together) writes `<web>/mvm/mods/<id>/assets` from the staging folder: files the base lacks, files that differ from the base's (they replace them in the theater, such as V3.24's version of an animation set Cross also has), and each JSON file cut to what it adds or changes. A file equal to the base's is left out. A file the previous run wrote and this one does not is removed (`extracted/mods/<id>/written.json` lists what each run wrote); a file the exporter never wrote, such as one a person added to the mod, stays. An unchanged file is not copied again. A list without an id field that V3.24 changed (a prop's position, a map's spawn list) is written as `{"$replace": [...]}`, so it replaces the Cross list instead of adding to it; the run's last line names those files. A key or entry the export lacks stays Cross's: a mod adds and changes, it never deletes.
+- `mod.json` is written once (name from the client label); edit it freely, a rerun keeps it.
+- The mod has its own cache (`extracted/.pbx-state-mod-<id>.json`). Steps that write the web source or server data (`ai`, `match-data`, `missions`, `titles`, `sound-rsc`, `fpscam`) never run for a mod. `navgraph` does: it reads the mod over the base through the web app's node harness and bakes only maps the base has no graph for.
+- The staging folder (`extracted/mods/<id>/assets`, with that mod's `export-batch-report.json` beside it) stays (pbx never edits it, so the cache holds and a rerun prunes the same input). It takes about as much space as the base export; delete it to free the space, and the next mod run exports everything again.
 
 ## Base client (`--client`)
 

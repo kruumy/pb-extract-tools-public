@@ -67,8 +67,21 @@ export function* wavs(dir) {
 function plan(dir, force) {
   const todo = [];
   let copied = 0, skipped = 0;
+  const { PB_ASSETS: root, PB_BASE_ASSETS: base } = process.env;
+  // a mod run (another folder than the base): a wav equal to the base's takes the base's ogg, since a fresh encode differs from
+  // it only in the Ogg stream's random serial number, and would replace an identical sound
+  const mod = root && base && path.resolve(root) !== path.resolve(base);
+  const same = (a, b) => fs.statSync(a, { throwIfNoEntry: false })?.size === fs.statSync(b, { throwIfNoEntry: false })?.size
+    && fs.existsSync(a) && fs.readFileSync(a).equals(fs.readFileSync(b));
   for (const wav of wavs(path.resolve(dir))) {
     const ogg = wav.replace(/\.wav$/i, ".ogg");
+    const rel = mod ? path.relative(root, wav) : "..";
+    const bw = path.join(base ?? "", rel), bo = bw.replace(/\.wav$/i, ".ogg");
+    if (!rel.startsWith("..") && fs.existsSync(bo)) {
+      // the ogg is already the base's copy (oggs are small; the wav compare only runs when it is not)
+      if (same(ogg, bo) && fs.statSync(ogg).mtimeMs >= fs.statSync(wav).mtimeMs) { skipped++; continue; }
+      if (same(bw, wav)) { fs.copyFileSync(bo, ogg); copied++; continue; }
+    }
     if (!force && fs.existsSync(ogg) && fs.statSync(ogg).mtimeMs >= fs.statSync(wav).mtimeMs) { skipped++; continue; }
     const head = Buffer.alloc(4);
     const fd = fs.openSync(wav, "r"); fs.readSync(fd, head, 0, 4, 0); fs.closeSync(fd);
@@ -79,7 +92,7 @@ function plan(dir, force) {
 }
 
 function report({ done, copied, skipped, before, after }) {
-  console.log(`ogg twins: ${done} encoded (${(before / 1048576).toFixed(1)} -> ${(after / 1048576).toFixed(1)} MB), ${copied} copied (already Ogg), ${skipped} up to date`);
+  console.log(`ogg twins: ${done} encoded (${(before / 1048576).toFixed(1)} -> ${(after / 1048576).toFixed(1)} MB), ${copied} copied (already Ogg, or the base's), ${skipped} up to date`);
 }
 
 /** Writes x.ogg next to every x.wav under dir (idempotent). Serial: exporters call it and do not await. */

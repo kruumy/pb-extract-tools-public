@@ -49,6 +49,7 @@ Settings: flag, then env (`PB_CLIENTS`, `PB_ASSETS`, `PB_WEB`, `PB_SERVER`, `PB_
 
 ## Paths
 
+- **No absolute paths in what is shared.** Committed code, config and generated output never hardcode a machine path: build each one at runtime (`lib/paths.mjs`, the script's own folder, the working folder or an env var), so a copied repo runs without edits. Machine-local, git-ignored files (`extracted/` state and caches, logs, `pbx.config.json`) may store absolute paths.
 - Keep every path in `lib/paths.mjs`. Do not hardcode `../..`, client folder names, or where a sibling project sits. Add a setting there if one is missing.
 - Steps that need the web app source or server data stay gated in `pbx.mjs` (`web: true`, `server: true`).
 - The server layouts differ. The public layout has `server/runtime` and `db/init/001_init.sql`. The older private layout also has `old/runtime/db-init/*.sql` and `old/`. A step that reads server data must work with the public layout, and keep working with the older one when `old/` exists.
@@ -62,5 +63,7 @@ Settings: flag, then env (`PB_CLIENTS`, `PB_ASSETS`, `PB_WEB`, `PB_SERVER`, `PB_
 ## Adapting to another client
 
 The tools were built and tested against Point Blank Cross. Other clients use the same i3Engine formats. Add a key to `CLIENTS` in `lib/paths.mjs`, then check each exporter that names a client. Compare the pack names and the PEF tables with the Cross output before you trust a new client's export.
+
+Cross is the only client of the base assets. Another client is exported as a theater mod of the web app: `export all --client <key> --mod <id>` (README "Theater mods"). Never merge another client into the base output. `lib/mod-json.mjs` has a twin in the web app (`scripts/modMerge.ts`): change both together, with the same test vectors (`node --test test/mod-json.test.mjs`).
 
 README "Other clients (not Cross)" lists what blocks each key today. A step follows `--client` only when its `CMDS` entry has `base: true`. Its script must also call `baseClient`. `export all --client <key>` needs its own `--out`.

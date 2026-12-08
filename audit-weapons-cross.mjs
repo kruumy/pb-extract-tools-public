@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Which weapons are COMPLETE in the content clients (lib/paths.mjs CONTENT_CLIENTS: PBCross, then V3.24), i.e. playable with their
+// Which weapons are COMPLETE in the content clients (lib/paths.mjs contentClients: the base client, plus the mod's client in mod mode), i.e. playable with their
 // export only (no 2017/3.123 asset). Pure Node ESM.
 //
 //   node audit-weapons-cross.mjs                 # -> out/weapons/complete-cross.json
@@ -15,7 +15,9 @@
 //   icon      a content-client shop/inventory icon (ui/cross/icons/index.json icons[<itemId>].sheet): no placeholder card
 // Weapons missing any part are hidden by the web client (src/lobby/state/weaponSupport.ts: shop, inventory, ?play=all);
 // the DB and the server keep them. Re-enable one by exporting what it lacks and re-running this tool.
-import { CONTENT_CLIENTS, assetPath } from './lib/paths.mjs';
+import { assetPath, contentClients } from './lib/paths.mjs';
+
+const CONTENT_CLIENTS = contentClients();
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -81,7 +83,7 @@ function write(all) {
   }
   const out = {
     generated: new Date().toISOString(), tool: 'tools/audit-weapons-cross.mjs',
-    note: 'complete = content-client (PBCross, V3.24) pef block + textured model + own 1PV AI (SWAT_Male/Female) + own 3PV AI + weapon clips (guns) + sounds + icon. Any itemId NOT in `complete` (incl. DB items outside weapons.json) is hidden by src/lobby/state/weaponSupport.ts.',
+    note: 'complete = content-client (' + CONTENT_CLIENTS.join(', ') + ') pef block + textured model + own 1PV AI (SWAT_Male/Female) + own 3PV AI + weapon clips (guns) + sounds + icon. Any itemId NOT in `complete` (incl. DB items outside weapons.json) is hidden by src/lobby/state/weaponSupport.ts.',
     counts,
     complete: rows.filter((r) => !r.miss.length).map((r) => r.id).sort((a, b) => a - b),
     incomplete: Object.fromEntries(rows.filter((r) => r.miss.length).map((r) => [r.id, `${r.name}: ${r.miss.join('; ')}`])),

@@ -6,13 +6,16 @@
 import { contentWeapons, crossWeaponBlocks } from './lib/cross-weapons.mjs';
 
 let cache = null;
-/** Map ITEMID -> { key, cls (pef group), e (pef block), linked (LinkedToCharaAI), zoomType (_ZoomType) } */
+/** Map ITEMID -> { key, cls (pef group), e (pef block), linked (LinkedToCharaAI), links (every candidate, preferred first), zoomType (_ZoomType) } */
 export function pefById() {
   if (cache) return cache;
   cache = new Map();
   const { linked } = contentWeapons(); // V3.24's animation set on shared items (lib/cross-weapons.mjs contentWeapons)
   for (const [id, { key, group, w }] of crossWeaponBlocks()) {
-    cache.set(id, { key, cls: group, e: w, linked: linked.get(id) ?? (w.LinkedToCharaAI || null), zoomType: w._ZoomType });
+    // links: V3.24's set first, then the block's own; the exporters take the first that names a tree (V3.24 links 202051, the
+    // single DesertEagle G E-Sports, to DesertEagle-Dual, which no single-gun tree is named)
+    const links = [...new Set([linked.get(id), w.LinkedToCharaAI].filter(Boolean))];
+    cache.set(id, { key, cls: group, e: w, linked: links[0] ?? null, links, zoomType: w._ZoomType });
   }
   return cache;
 }
