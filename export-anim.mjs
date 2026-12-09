@@ -34,8 +34,10 @@ const RAW_3PV = [
   ['ui_idle', 'Assault', '3pv/assultrifle/ui/ui_idlea.i3a'],
   ...['AttackIdle', 'Attack', 'Move_AttackIdle', 'Move_Attack', 'DamageFrontLeftA'].map((m) => [`handgun/Up_${m}`, 'HandGun', `3pv/handgun/common/up_${m.toLowerCase()}.i3a`]),
   ...['AttackIdle', 'Attack', 'AttackStab', 'Change', 'Move_AttackIdle'].map((m) => [`knife/Up_${m}`, 'Knife', `3pv/knife/common/up_${m.toLowerCase()}.i3a`]),
-  ...['Front', 'Back', 'Left', 'Right'].flatMap((s) => ['A', 'B', 'H'].map((v) => [`Stand_Death${s}${v}`, 'Death', `death/stand_death${s.toLowerCase()}${v.toLowerCase()}1?.i3a`])),
-  ...['Front', 'Back'].map((s) => [`Sit_Death${s}A`, 'Death', `death/sit_death${s.toLowerCase()}a1?.i3a`]),
+  // every death clip of the pack (30 per skeleton), under its own name: _FindDeathAnim (0x9feac0) picks A / B / H by
+  // CHARA_DEATH_TYPE and the side by the hit direction; Front A has three takes and Front H two (0xa00400: rand % 3, rand % 2)
+  ...['Stand', 'Sit'].flatMap((st) => ['FrontA1', 'FrontA2', 'FrontA3', 'FrontB', 'FrontH1', 'FrontH2', ...['Left', 'Right', 'Back'].flatMap((s) => ['A', 'B', 'H'].map((v) => s + v))]
+    .map((n) => [`${st}_Death${n}`, 'Death', `death/${st.toLowerCase()}_death${n.toLowerCase()}.i3a`])),
 ];
 // full-body convenience clips: [name, low clip, up clip, loop]
 const COMBINED_3PV = [
@@ -46,7 +48,7 @@ const COMBINED_3PV = [
   ['reload', 'Low_Stand_Idle', 'assault/AK47/Up_Reload', false], ['change', 'Low_Stand_Idle', 'assault/AK47/Up_Change', false],
   ['pistol_idle', 'Low_Stand_Idle', 'handgun/Up_AttackIdle', true], ['pistol_fire', 'Low_Stand_Idle', 'handgun/Up_Attack', false],
   ['knife_idle', 'Low_Stand_Idle', 'knife/Up_AttackIdle', true], ['knife_attack', 'Low_Stand_Idle', 'knife/Up_Attack', false],
-  ['death', 'Stand_DeathFrontA', null, false],
+  ['death', 'Stand_DeathFrontA1', null, false],
 ];
 const RAW_1PV = [
   ...['AttackIdle', 'Attack', 'Move_AttackIdle', 'Attackidle_Zoom', 'JumpStart_AttackIdle', 'JumpEnd_AttackIdle', 'Damage_AttackIdle'].map((m) =>
