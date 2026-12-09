@@ -533,7 +533,7 @@ function finishMod(mod, modClient, baseAssets) {
     description: `What ${label} adds to or changes in Point Blank Cross: maps, characters, weapons and their animations, sounds and icons.`,
     client: modClient,
   }, null, 2)}\n`);
-  console.log(`mod ${mod}: wrote ${manifest}`);
+  console.log(`mod ${mod}: wrote ${manifest}; select the mod in the web app's MODS panel (login screen) to load it`);
 }
 
 async function exportAll(args) {
