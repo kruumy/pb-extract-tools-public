@@ -42,7 +42,7 @@
 //   .i3a clips of the object (objectClips: the ones its i3Obj plays, and same-folder clips that fit its bones), by name
 //   (def.clips). Bones are gltf nodes above the meshes; a clip that moves no mesh (skinned models) is left out.
 
-import { SERVER, assetPath, clientPath } from './lib/paths.mjs';
+import { assetPath, clientPath } from './lib/paths.mjs';
 import { mapStructure } from './lib/server.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -809,9 +809,8 @@ function exportModel(id, ent, texFor, { log, clips = { named: [], folder: [] } }
   };
 }
 
-// ---- server map objects (--server MapStructure.xml): Map Id -> [{ id, needSync, animation, life }] ----------
+// ---- server map objects (MapStructure.xml): Map Id -> [{ id, needSync, animation, life }] ----------
 function readMapStructure() {
-  if (!SERVER) return new Map();
   const maps = new Map();
   for (const [id, m] of Object.entries(mapStructure()))
     maps.set(+id, m.objects.map((o) => ({ id: o.id, needSync: o.needSync, animation: o.animation, life: o.life })));

@@ -19,16 +19,16 @@ npm install
 
 ```sh
 # export a whole client into an empty folder
-node pbx.mjs extract <client dir> <out dir> --server <webport dir>
+node pbx.mjs extract <client dir> <out dir>
 
 # run one step again, into an existing export
-node pbx.mjs run <step> <client dir> <out dir> --server <webport dir>
+node pbx.mjs run <step> <client dir> <out dir>
 
 # get the raw files of a pack
 node pbx.mjs unpack <pack.i3Pack ...> --out <dir>
 ```
 
-Without `--server` you only get what needs no server data: the maps, the UI and some of the sounds.
+What the client doesn't hold (item IDs, weapon stats, titles, map objects) comes from the server data in `server-data/`.
 Point Blank Cross takes about 2.5 minutes and 5 GB.
 
 ## More
@@ -38,5 +38,5 @@ Point Blank Cross takes about 2.5 minutes and 5 GB.
 
 ## Legal
 
-This repository has no game assets, executables or decompiled game code. Point Blank, its formats and its assets belong to Zepetto.
+This repository has no game assets, executables or decompiled game code. `server-data/` holds original server data (match XMLs and part of a database seed) the export needs. Point Blank, its formats, its assets and that data belong to Zepetto.
 Don't redistribute exported assets.

@@ -2,16 +2,15 @@
 // Character table: the client's Character.pef -> config/character.json (+ sources.json): every value of a character block, plus a
 // Movement group that repeats the movement keys (the layout charaStats.ts reads: Movement.FrontMoveSpeed). ITEMID is not in any
 // Cross pef (Character, Goods and Equipment have no 60xxxx id); it comes from the server table the match server loads
-// (--server: server/runtime/Data/Match/CharaHealth.xml, `;Name` comment = the Character.pef key, case ignored).
-// Without --server the characters have no ITEMID, said in the log and in sources.json.
+// (server/runtime/Data/Match/CharaHealth.xml, `;Name` comment = the Character.pef key, case ignored).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pef } from './lib/pef.mjs';
-import { assetPath, serverPathOpt } from './lib/paths.mjs';
+import { assetPath, serverPath } from './lib/paths.mjs';
 
 const CONFIG_OUT = assetPath('cross', 'config');
-const CHARA_HEALTH = serverPathOpt('runtime', 'Data', 'Match', 'CharaHealth.xml');
+const CHARA_HEALTH = serverPath('runtime', 'Data', 'Match', 'CharaHealth.xml');
 
 // Keys of the Movement group (the pef-3.123 Character.<name>.Movement layout the web reads); the Cross block has them flat.
 const MOVE_KEYS = ['AccelRateFrontVsBack', 'AccelerationTime', 'BackMoveSpeed', 'ClunchJumpCheckTime', 'ClunchJumpHeight', 'DiagonalMoveSpeed',
@@ -41,13 +40,12 @@ export function buildCharaTable(cross, ids) {
 
 function main() {
   const cross = pef('Character');
-  const ids = CHARA_HEALTH ? charaItemIds(fs.readFileSync(CHARA_HEALTH, 'utf8')) : new Map();
-  if (!CHARA_HEALTH) console.log('character.json: --server not set (or no runtime/Data/Match/CharaHealth.xml): no ITEMID');
+  const ids = charaItemIds(fs.readFileSync(CHARA_HEALTH, 'utf8'));
   const { Character, withItemId } = buildCharaTable(cross, ids);
   fs.mkdirSync(CONFIG_OUT, { recursive: true });
   fs.writeFileSync(path.join(CONFIG_OUT, 'character.json'), JSON.stringify({ Mode: cross.Mode, Character }));
   fs.writeFileSync(path.join(CONFIG_OUT, 'sources.json'), JSON.stringify({
-    order: ['Character.pef (Script.i3Pack): every value', `ITEMID: identity only, ${CHARA_HEALTH ? 'server runtime/Data/Match/CharaHealth.xml by name' : 'none (--server not set)'}`],
+    order: ['Character.pef (Script.i3Pack): every value', 'ITEMID: identity only, server runtime/Data/Match/CharaHealth.xml by name'],
     character: { cross: Object.keys(Character).length, withItemId: withItemId.length, names: Object.keys(Character) },
   }, null, 1));
   console.log(`character.json: ${Object.keys(Character).length} characters, ${withItemId.length} with ITEMID`);

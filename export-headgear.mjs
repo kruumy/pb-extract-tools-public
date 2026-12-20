@@ -37,9 +37,9 @@
 // GLB layout = weapons: AxisRotate (i3 -> three) > HelmetDummy (origin) > meshes; the runtime strips AxisRotate and
 // parents HelmetDummy's content to HelmetPointDummy (src/game/charEquip.ts). Never deletes public/assets folders:
 // files are overwritten in place.
-import { BASE, assetPath, clientPath, dbInitPathOpt, oldServerPathOpt, packFile, rel } from './lib/paths.mjs';
+import { BASE, assetPath, clientPath, dbInitPath, oldServerPath, packFile, rel } from './lib/paths.mjs';
 import { pef } from './lib/pef.mjs';
-import { shopItemNames, visibleShopIds } from './lib/server.mjs';
+import { copyRows, shopItemNames, visibleShopIds } from './lib/server.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -199,16 +199,16 @@ const nn = (s) => String(s).toLowerCase().replace(/^mask_/, '').replace(/_mask$/
 const SLOT = { 7: 'head', 8: 'face', 27: 'beret' };
 const CATS = { 7: ['Event', 'Head', 'Mask'], 8: ['Mask'], 27: ['Beret'] };
 
-// Server item key per id: the system_shop rows of the server DB seed (--server: old/runtime/db-init/*.sql, or the pg_dump
+// Server item key per id: the system_shop rows of the server DB seed (old/runtime/db-init/*.sql, or the pg_dump
 // COPY block of db/init/001_init.sql in the public layout; item_name = the equipment key "A_F_Jason_Latin_Trinidad" where the seed kept it), then the seed's names and ItemStatistics.xml (lib/server.mjs shopItemNames,
 // keys or display names). Keys first: a display name ("Skull Mask") can match another Cross entry than the key.
 function serverItemKeys() {
   const pairs = [];
-  const dir = oldServerPathOpt('runtime', 'db-init');
-  if (dir && fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.sql')).sort())
+  const dir = oldServerPath('runtime', 'db-init');
+  if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.sql')).sort())
     for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/\((\d{6,7}), '(A_[FHE]_[^']+)'/g)) pairs.push([+m[1], m[2]]);
-  const pub = dbInitPathOpt('001_init.sql');
-  if (pub && fs.existsSync(pub)) for (const m of fs.readFileSync(pub, 'utf8').matchAll(/^(\d{6,7})\t(A_[FHE]_[^\t]+)\t/gm)) pairs.push([+m[1], m[2]]);
+  const pub = dbInitPath('001_init.sql');
+  if (fs.existsSync(pub)) for (const [id, key] of copyRows(fs.readFileSync(pub, 'utf8'), 'system_shop')) if (/^\d{6,7}$/.test(id) && /^A_[FHE]_/.test(key)) pairs.push([+id, key]);
   for (const [id, [n]] of Object.entries(shopItemNames())) pairs.push([+id, n]);
   return pairs;
 }

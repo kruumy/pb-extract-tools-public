@@ -1,18 +1,19 @@
 // Title (designation) table of the Perfil / Títulos phase -> data/titles.json
 // Sources: the client's DesignationValue.pef (DesignationSet = the title table,
-// DesignationValue effect values), system_titles (requirements the server-ts handleTitleChange checks): --server
+// DesignationValue effect values), system_titles (requirements the server-ts handleTitleChange checks):
 // old/runtime/db-init/022_migration_system_titles_20260725.sql (private layout) or db/init/001_init.sql (public layout). Tree: PBCross UI_Project_Profile Designation_Tree_Slot<N>; the Cross exe
 // links slot N to the DesignationSet whose _Type-set index is N (profile.ts nodeTitle), so TREE_NODES needs no layout file.
-import { TOOLS, dataPath, oldServerPathOpt, dbInitPath } from './lib/paths.mjs';
+import { TOOLS, dataPath, oldServerPath, dbInitPath } from './lib/paths.mjs';
 import { pef as pefTable } from './lib/pef.mjs';
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const pef = pefTable('DesignationValue');
-const migration = oldServerPathOpt("runtime", "db-init", "022_migration_system_titles_20260725.sql");
-const sql = readFileSync(migration && existsSync(migration) ? migration : dbInitPath("001_init.sql"), "utf8");
+const migration = oldServerPath("runtime", "db-init", "022_migration_system_titles_20260725.sql");
+const old = existsSync(migration);
+const sql = readFileSync(old ? migration : dbInitPath("001_init.sql"), "utf8");
 // 022: INSERT tuples. 001 (pg_dump): tab-separated COPY rows, turned into the same "(a, b, ...)" tuples
-const block = migration && existsSync(migration)
+const block = old
   ? sql.slice(sql.indexOf("INSERT INTO system_titles"), sql.indexOf("INSERT INTO system_title_awards"))
   : (() => { const start = sql.indexOf("COPY public.system_titles ("); return sql.slice(start, sql.indexOf("\n\\.", start)).replace(/\t/g, ", ").replace(/^(\d.*)$/gm, "($1)"); })();
 

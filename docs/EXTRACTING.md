@@ -8,7 +8,7 @@ node pbx.mjs extract <client dir> <out dir> [--server <root>] [--mod <base asset
 |---|---|
 | `<client dir>` | the client folder, the one that holds `Pack/`, `Chara/`, `Gui/`... Only read |
 | `<out dir>` | where the export goes. Must be empty or not exist yet |
-| `--server <root>` | a folder with the server data (`server/runtime/Data`, `db/init/001_init.sql`), such as the web port's repository. Weapons, characters and everything made from them need it, and so do titles, missions, match data and icons |
+| `--server <root>` | other server data than [`server-data/`](../server-data) (the default), in the same layout: `server/runtime/Data/Match/*.xml`, `db/init/001_init.sql`, and `old/` for the older private layout |
 | `--mod <base assets>` | export a [theater mod](#theater-mods) of an existing export |
 | `--fallback <base client>` | with `--mod`: take the model packs this client lacks from the base client |
 | `--jobs N` | steps to run at once (default 2) |
@@ -43,7 +43,7 @@ The web port's theater loads other clients as mods over Point Blank Cross. `--mo
 From the web port's folder, with Cross already extracted:
 
 ```sh
-node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --server . --fallback Clients/PBCross
+node ../pb-extract-tools/pbx.mjs extract "Clients/PB V3.24" mvm/mods/pb324/assets --mod public/assets --fallback Clients/PBCross
 ```
 
 Some clients hold character packs as empty stubs (V3.24's `Chara_SWAT_Female`). Without `--fallback` the `batch` step fails on them and nothing is pruned. Each pack taken from the base client prints a `warning:` line.
@@ -56,7 +56,6 @@ A weapon whose item ID is already taken gets the first free number from 900 up i
 |---|---|
 | `<out> is not empty` | move or delete the old export, or use another folder |
 | `skipped: client has no "..."` | nothing: that client doesn't ship the step's input. If every step says it, the client folder is wrong |
-| `skipped: --server not given` | pass `--server <root>` |
 | `FAILED (exit N)` | read the lines starting with `[step]` above the table, then run the step alone with `pbx run` |
 | PFN1 packs are skipped | nothing: some 2017 packs use a format this tool can't decode |
 | ffmpeg not found or too old | install ffmpeg 6 or newer so `ffmpeg -version` works in a new terminal, or point `FFMPEG` at it |

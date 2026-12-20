@@ -20,7 +20,8 @@
 //    File names inside the pack are encrypted (see tools/i3pack/unpack.mjs RISK), so the role of each
 //    clip is guessed: fire = first clip 0.6-4s with a sharp attack (<25ms) and high RMS; reload = the
 //    remaining short clips in pack order; explosion (throw packs) = longest clip.
-import { assetPath, clientPath, dataPath, dbInitPathOpt, fail, oldServerPathOpt, rel, serverPath } from './lib/paths.mjs';
+import { assetPath, clientPath, dataPath, dbInitPath, fail, oldServerPath, rel, serverPath } from './lib/paths.mjs';
+import { copyRows } from './lib/server.mjs';
 import { pef } from './lib/pef.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -342,17 +343,17 @@ const GENERIC = { AR: 'AssaultRifle_AK-47', SMG: 'SMG_MP7', MG: 'MachineGun_MK46
 // system_shop rows of the DB seed (pg_dump COPY block of db/init/001_init.sql; older layout: the rows of old/runtime/db-init/*.sql,
 // every 6-7 digit id there, more than the shop: only ever avoided).
 function serverItemIds(rows) {
-  const ids = rows.map(a => Number(a.Id)), pub = dbInitPathOpt('001_init.sql'), old = oldServerPathOpt('runtime', 'db-init');
+  const ids = rows.map(a => Number(a.Id)), pub = dbInitPath('001_init.sql'), old = oldServerPath('runtime', 'db-init');
   let seeds = 0;
-  if (pub && fs.existsSync(pub)) {
-    const s = fs.readFileSync(pub, 'utf8'), i = s.indexOf('COPY public.system_shop (');
-    if (i >= 0) { seeds++; for (const m of s.slice(i, s.indexOf('\n\\.', i)).matchAll(/^(\d{6,7})\t/gm)) ids.push(+m[1]); }
+  if (fs.existsSync(pub)) {
+    const rows = copyRows(fs.readFileSync(pub, 'utf8'), 'system_shop');
+    if (rows.length) { seeds++; for (const [id] of rows) if (/^\d{6,7}$/.test(id)) ids.push(+id); }
   }
-  if (old && fs.existsSync(old)) for (const f of fs.readdirSync(old).filter(x => x.endsWith('.sql'))) {
+  if (fs.existsSync(old)) for (const f of fs.readdirSync(old).filter(x => x.endsWith('.sql'))) {
     seeds++;
     for (const m of fs.readFileSync(path.join(old, f), 'utf8').matchAll(/\((\d{6,7}), '/g)) ids.push(+m[1]);
   }
-  if (!seeds) fail(`no server DB seed (${pub ?? 'db/init/001_init.sql'} or old/runtime/db-init): new weapon ids could take a server item's id`);
+  if (!seeds) fail(`no server DB seed (${pub} or old/runtime/db-init): new weapon ids could take a server item's id`);
   return ids;
 }
 

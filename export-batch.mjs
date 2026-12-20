@@ -11,7 +11,7 @@
 // shorter name prefixes (Weapon_AUG_A3_Carnaval -> Weapon_AUG_A3).
 //
 // Characters -> public/assets/chars/<id>/model.glb (+ arms_1pv.glb, tex/), chars/index.json
-//   itemId / hp: server/runtime/Data/Match/CharaHealth.xml (--server; same file export-cross.mjs reads) (601xxx = red team, 602xxx = blue team),
+//   itemId / hp: server/runtime/Data/Match/CharaHealth.xml (same file export-cross.mjs reads) (601xxx = red team, 602xxx = blue team),
 //   charaResId: server/Server.Match/Data/Enums/CharaResId.cs. Cross ships the animation sets Chara/SWAT_Male and
 //   Chara/SWAT_Female; every character shares the bone names of one of the two skeletons
 //   ("family", picked by the bind pose), so the clips are embedded once, in swat_male / swat_female, and the
@@ -24,7 +24,7 @@
 //   animations. Items whose _ResName_I3S is a texture-only pack are skins: listed in items[] of the base model and,
 //   with --skins, exported as <skin id>.glb = base geometry + the skin maps (texture_change_Weapon.json mapping).
 
-import { CLIENT, FALLBACK, assetPath, clientPath, oldServerPathOpt, serverPathOpt } from './lib/paths.mjs';
+import { CLIENT, FALLBACK, assetPath, clientPath, oldServerPath, serverPath } from './lib/paths.mjs';
 import { pef, pefTables } from './lib/pef.mjs';
 import { contentWeapons } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
@@ -46,8 +46,7 @@ const CROSS = { key: KEY, version: KEY, root: clientPath() };
 const CLIENTS = [{ ...CROSS, pack: clientPath('Pack'), chara: clientPath('Chara') },
   ...(FALLBACK ? [{ key: path.basename(FALLBACK), version: path.basename(FALLBACK), root: FALLBACK, pack: path.join(FALLBACK, 'Pack'), chara: path.join(FALLBACK, 'Chara') }] : [])];
 // server/ only keeps runtime data; the C# sources + binary/Debug live in old/ (the .NET server no longer runs)
-// Server data (itemId, hp: <server>/server/runtime; charaResId: <server>/old) is optional: read when --server is given, else left empty.
-const SERVER = oldServerPathOpt() ?? '(none)';
+// Server data: itemId, hp from <server>/server/runtime; charaResId from <server>/old, which only the older private layout has (else left empty).
 const readOpt = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const sharedPrefix = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
@@ -94,10 +93,10 @@ function pickClient(fileName, opts) {
 // ---- server tables ------------------------------------------------------------------------
 function charaTables() {
   const health = new Map();
-  const xml = readOpt(serverPathOpt('runtime', 'Data', 'Match', 'CharaHealth.xml') ?? '');
+  const xml = fs.readFileSync(serverPath('runtime', 'Data', 'Match', 'CharaHealth.xml'), 'utf8');
   for (const m of xml.matchAll(/<Chara Id="(\d+)" HP="(\d+)"\/>\s*;([^\s<]+)/g)) health.set(norm(m[3]), { itemId: +m[1], hp: +m[2], itemName: m[3] });
   const res = new Map();
-  const cs = readOpt(path.join(SERVER, 'Server.Match/Data/Enums/CharaResId.cs'));
+  const cs = readOpt(oldServerPath('Server.Match/Data/Enums/CharaResId.cs'));
   for (const m of cs.matchAll(/^\s*(\w+)\s*=\s*(\d+)/gm)) res.set(norm(m[1].replace(/Famele/, 'Female').replace(/NBGril/, 'NBgirl')), { charaResId: +m[2], resName: m[1] });
   return { health, res };
 }
@@ -226,7 +225,7 @@ function weaponTables() {
   };
   walk(W.WeaponList, '');
   const stats = new Map();
-  const xml = readOpt(serverPathOpt('runtime', 'Data', 'Match', 'ItemStatistics.xml') ?? '');
+  const xml = fs.readFileSync(serverPath('runtime', 'Data', 'Match', 'ItemStatistics.xml'), 'utf8');
   for (const m of xml.matchAll(/<Statistic Id="(\d+)"\s+Name="([^"]*)"/g)) stats.set(+m[1], m[2]);
   const items = list.filter((w) => w._ResName && w._ClassType !== undefined && w._Number !== undefined).map((w) => {
     const S = (w._UsageType ?? 0) + 1, C = w._ClassType, N = w._Number;
