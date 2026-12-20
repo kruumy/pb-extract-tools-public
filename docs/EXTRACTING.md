@@ -1,14 +1,13 @@
 # Extracting
 
 ```sh
-node pbx.mjs extract <client dir> <out dir> [--server <root>] [--mod <base assets> [--fallback <base client>]] [--jobs N]
+node pbx.mjs extract <client dir> <out dir> [--mod <base assets> [--fallback <base client>]] [--jobs N]
 ```
 
 | Argument | What it is |
 |---|---|
 | `<client dir>` | the client folder, the one that holds `Pack/`, `Chara/`, `Gui/`... Only read |
 | `<out dir>` | where the export goes. Must be empty or not exist yet |
-| `--server <root>` | other server data than [`server-data/`](../server-data) (the default), in the same layout: `server/runtime/Data/Match/*.xml`, `db/init/001_init.sql`, and `old/` for the older private layout |
 | `--mod <base assets>` | export a [theater mod](#theater-mods) of an existing export |
 | `--fallback <base client>` | with `--mod`: take the model packs this client lacks from the base client |
 | `--jobs N` | steps to run at once (default 2) |
@@ -28,7 +27,7 @@ A step whose input the client doesn't have is skipped, and the run goes on. The 
 | sounds | `.wav` with an `.ogg` twin | `sfx`, `charsfx`, `announce`, `c4-sfx`, `break-sfx`, `radio-voice`, `cross-bgm`, `ogg` |
 | UI | PNG atlases, JSON (scenes, templates, strings, icons, HUD, fonts) | `ui-*`, `cross-*`, `classic-ui`, `hud-*`, `loading`, `respawn-result`, `hyper-rank`, `clanmark`, `epic-brand`, `fonts` |
 | weapon catalog, character config, bomb sites | `cross/weapons/weapons.json`, `cross/config/character.json`, `cross/maps/bombsites.json` | `weapons`, `weapons-anim`, `character`, `bombsites` |
-| data tables | `data/*.json` | `titles`, `missions`, `family-defaults`, `fpscam`, `ai`, `sound-rsc`, `match-data` |
+| data tables | `data/*.json` | `family-defaults`, `fpscam`, `ai`, `sound-rsc`, `match-data` |
 
 The `cross/` folder names are the layout the web port reads, whichever client you export.
 

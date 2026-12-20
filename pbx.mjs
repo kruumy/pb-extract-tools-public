@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // pbx: extract a Point Blank client into a folder of open formats (GLB, PNG, DDS, OGG, JSON).
 //
-//   pbx extract <client dir> <out dir> [--server <server root>] [--mod <base assets dir> [--fallback <base client dir>]] [--jobs N]
+//   pbx extract <client dir> <out dir> [--mod <base assets dir> [--fallback <base client dir>]] [--jobs N]
 //       every step of STAGES, in order, into an empty <out>. A step whose input the client lacks is skipped (said so).
-//       --server: other server data than server-data/ (same layout). --mod: only the content steps (models, maps, sounds ...), then
+//       --mod: only the content steps (models, maps, sounds ...), then
 //       keep only what <out> adds to or changes in the base assets (lib/mod-json.mjs pruneDir), so <out> is a theater mod of
 //       them. --fallback: batch takes a pack the client lacks or holds as a stub from the base client (a warning per pack).
-//   pbx run <step> <client dir> <out dir> [--server <dir>] [args...]   one step, into an existing <out> (re-running it)
+//   pbx run <step> <client dir> <out dir> [args...]                     one step, into an existing <out> (re-running it)
 //   pbx unpack <pack.i3Pack ...> --out <dir> [--raw]                     raw files of i3Packs
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,7 +15,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { pruneDir } from './lib/mod-json.mjs';
-import { MISSING_INPUT, SERVER } from './lib/paths.mjs';
+import { MISSING_INPUT } from './lib/paths.mjs';
 import { ffmpegPath } from './wav-to-ogg.mjs';
 
 const TOOLS = path.dirname(fileURLToPath(import.meta.url));
@@ -28,7 +28,7 @@ const die = (msg) => { console.error(`pbx: ${msg}`); process.exit(2); };
 const S = (name, file, o = {}) => ({ name, file, args: [], ...o });
 const STAGES = [
   [
-    S('character', 'export-character.mjs', { content: true }), // headgear reads its config/character.json
+    S('character', 'export-character.mjs', { content: true }), // headgear and match-data read its config/character.json
     S('ai', 'export-ai.mjs'),
     S('weapons', 'export-weapons.mjs', { content: true }), // the weapon catalog cross/weapons/weapons.json
     S('maps', 'export-maps-2017.mjs', { content: true }),
@@ -38,7 +38,6 @@ const STAGES = [
     S('c4-sfx', 'export-c4-sfx.mjs'),
     S('radio-voice', 'export-radio-voice.mjs'),
     S('sound-rsc', 'export-sound-rsc.mjs'),
-    S('titles', 'export-titles.mjs'),
     S('ui-scenes', 'ui-export/ui-scenes.mjs'),
     S('ui-templates', 'ui-export/ui-templates.mjs'),
     S('ui-strings', 'ui-export/ui-strings.mjs'),
@@ -73,13 +72,13 @@ const STAGES = [
   [
     S('c5-bomb', 'export-c5-bomb.mjs', { content: true }), // adds to batch's models/index.json
     S('avatar', 'export-avatar.mjs', { content: true }), // adds to batch's chars/index.json
+    S('match-data', 'match-data.mjs'), // character's config/character.json, batch's chars/index.json
     S('anim3pv', 'export-anim3pv.mjs', { content: true }), // batch's chars, the catalog
     S('anim1pv', 'export-anim1pv.mjs', { content: true }),
     S('ui-idle', 'export-ui-idle.mjs'), // batch's chars
     S('env-ref', 'export-env-ref.mjs', { content: true }), // lighting.json
     S('hud-countdown', 'ui-export/hud-countdown.mjs'), // hud-2017's index
     S('break-sfx', 'export-break-sfx.mjs'), // props' objects/index.json
-    S('match-data', 'match-data.mjs'), // the catalog, maps, props
   ],
   [
     S('headgear', 'export-headgear.mjs', { content: true }), // chars/index.json with avatar's entries
@@ -91,7 +90,6 @@ const STAGES = [
   ],
   [
     S('weapons-anim', 'export-weapons.mjs', { args: ['--anim-only'], content: true }), // anim1pv + fpscam: rewrites weapons.json
-    S('missions', 'export-missions.mjs'), // ui-strings' item names, headgear's equip index
     S('bloodtex', 'bloodtex/gen.mjs'), // weaponfx's weapons/fx/tex/hd
   ],
   [
@@ -140,15 +138,8 @@ function folder(p, what) {
   return abs;
 }
 
-/** --server, else server-data/: a root with the match XMLs (both layouts have server/runtime/Data/Match). */
-function serverFolder(p) {
-  const abs = folder(p, '--server');
-  if (!fs.existsSync(path.join(abs, 'server', 'runtime', 'Data', 'Match'))) die(`${abs} is no server data root: it has no server/runtime/Data/Match`);
-  return abs;
-}
-
 async function extract() {
-  const server = flag('--server'), mod = flag('--mod'), fallbackArg = flag('--fallback'), jobsArg = flag('--jobs');
+  const mod = flag('--mod'), fallbackArg = flag('--fallback'), jobsArg = flag('--jobs');
   if (fallbackArg && !mod) die('--fallback needs --mod');
   const [clientArg, outArg, ...extra] = argv.slice(1);
   if (extra.length) die(`unknown arguments: ${extra.join(' ')}`);
@@ -164,8 +155,8 @@ async function extract() {
   if (!Number.isInteger(jobs) || jobs < 1) die('--jobs needs a whole number >= 1');
   fs.mkdirSync(out, { recursive: true });
   // inner pools (batch, maps, ogg ...) split the cores between the steps that run at once
-  const env = { PB_CLIENT: client, PB_OUT: out, PB_JOBS: String(Math.max(1, Math.floor(os.availableParallelism() / jobs))), PB_SERVER: serverFolder(server ?? SERVER), ...(fallback && { PB_FALLBACK: fallback }), ...(base && { PB_BASE: base }) };
-  console.log(`pbx: ${client} -> ${out}, server ${env.PB_SERVER}${base ? `, mod of ${base}` : ''}${fallback ? `, fallback client ${fallback}` : ''}, ${jobs} steps at a time`);
+  const env = { PB_CLIENT: client, PB_OUT: out, PB_JOBS: String(Math.max(1, Math.floor(os.availableParallelism() / jobs))), ...(fallback && { PB_FALLBACK: fallback }), ...(base && { PB_BASE: base }) };
+  console.log(`pbx: ${client} -> ${out}${base ? `, mod of ${base}` : ''}${fallback ? `, fallback client ${fallback}` : ''}, ${jobs} steps at a time`);
   const t0 = Date.now(), rows = [], warnings = [];
   for (const [i, stage] of STAGES.entries()) {
     const queue = [];
@@ -196,10 +187,9 @@ async function extract() {
 }
 
 async function runOne() {
-  const server = flag('--server');
   const [, name, clientArg, outArg, ...args] = argv;
   const step = STEPS.get(name) ?? die(`unknown step ${name}: one of ${[...STEPS.keys()].join(' ')}`);
-  const env = { PB_CLIENT: folder(clientArg, 'client'), PB_OUT: folder(outArg, 'out'), PB_SERVER: serverFolder(server ?? SERVER) };
+  const env = { PB_CLIENT: folder(clientArg, 'client'), PB_OUT: folder(outArg, 'out') };
   process.exit((await run({ ...step, args: [...step.args, ...args] }, env, null)).code);
 }
 

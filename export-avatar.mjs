@@ -271,7 +271,7 @@ if (cf && ef) {
       const arms = armsP.length ? writeMerged(id, { skinned: armsP.map((P) => ({ P })), dummies }, armsSkeleton(famPack[family]), { outDir, glbName: 'arms_1pv.glb' }) : null;
       const fe = famEntry[family];
       entries.push({ name: id, source: `${src.key}: ${want.map((w) => w[0]).join(' + ')}`, team, id, client: src.key, sourceVersion: src.key, assembled: true,
-        itemId: c.ITEMID, itemName: cname, hp: c.HP ?? null, itemIds: [c.ITEMID], charaResId: null, family: fe.family, clipsFrom: fe.id,
+        itemId: c.ITEMID, itemName: cname, hp: c.HP ?? null, itemIds: [c.ITEMID], family: fe.family, clipsFrom: fe.id,
         parts: { face: cut ? `${face}_${cut}` : null, skinned: want.map((w) => w[0]), rigid: rigid.map((r) => path.basename(r.P.source, '.i3Pack')) },
         model: `${id}/model.glb`, bones: main.bones, tris: main.check.tris, textures: main.check.images, bounds: main.check.bounds, clips: [],
         physicsSource: fe.source, hitboxes: fe.hitboxes, attach: { ...fe.attach, ...main.attach }, missingTextures: main.missing, keyedGeometriesSkipped: main.keyed,

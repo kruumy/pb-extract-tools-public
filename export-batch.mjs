@@ -11,20 +11,21 @@
 // shorter name prefixes (Weapon_AUG_A3_Carnaval -> Weapon_AUG_A3).
 //
 // Characters -> public/assets/chars/<id>/model.glb (+ arms_1pv.glb, tex/), chars/index.json
-//   itemId / hp: server/runtime/Data/Match/CharaHealth.xml (same file export-cross.mjs reads) (601xxx = red team, 602xxx = blue team),
-//   charaResId: server/Server.Match/Data/Enums/CharaResId.cs. Cross ships the animation sets Chara/SWAT_Male and
+//   itemId: the client's Character.pef ITEMID (V3.24), else item-ids.json chara (Cross has none) (601xxx = red team, 602xxx = blue
+//   team); hp: Character.pef HP. Cross ships the animation sets Chara/SWAT_Male and
 //   Chara/SWAT_Female; every character shares the bone names of one of the two skeletons
 //   ("family", picked by the bind pose), so the clips are embedded once, in swat_male / swat_female, and the
 //   other entries carry clipsFrom: '<id>' (three.js: play that GLB's AnimationClips on this model's mixer).
 //   --embed-clips embeds the family clips into every character instead (~1.5 MB each).
 // Weapons -> public/assets/weapons/models/<id>.glb (+ tex/<id>/), weapons/models/index.json
 //   itemId: Weapon.pef (lib/pef.mjs) (PBCross Weapon.pef): (_UsageType + 1) S, _ClassType CC, _Number NNN
-//   (same layout as ItemStatistics.xml ids; inServer = present in ItemStatistics.xml); family = LinkedToCharaAI
+//   (a pack no block names: item-ids.json weaponPacks); family = LinkedToCharaAI
 //   (the character animation set the weapon uses, slugged: ak47_elite, aug_a3, m4a1 ...), used to inherit 1PV/3PV
 //   animations. Items whose _ResName_I3S is a texture-only pack are skins: listed in items[] of the base model and,
 //   with --skins, exported as <skin id>.glb = base geometry + the skin maps (texture_change_Weapon.json mapping).
 
-import { CLIENT, FALLBACK, assetPath, clientPath, oldServerPath, serverPath } from './lib/paths.mjs';
+import { CLIENT, FALLBACK, assetPath, clientPath } from './lib/paths.mjs';
+import { ITEM_IDS } from './lib/item-ids.mjs';
 import { pef, pefTables } from './lib/pef.mjs';
 import { contentWeapons } from './lib/cross-weapons.mjs';
 import fs from 'node:fs';
@@ -45,9 +46,6 @@ const KEY = CLIENT && path.basename(CLIENT);
 const CROSS = { key: KEY, version: KEY, root: clientPath() };
 const CLIENTS = [{ ...CROSS, pack: clientPath('Pack'), chara: clientPath('Chara') },
   ...(FALLBACK ? [{ key: path.basename(FALLBACK), version: path.basename(FALLBACK), root: FALLBACK, pack: path.join(FALLBACK, 'Pack'), chara: path.join(FALLBACK, 'Chara') }] : [])];
-// server/ only keeps runtime data; the C# sources + binary/Debug live in old/ (the .NET server no longer runs)
-// Server data: itemId, hp from <server>/server/runtime; charaResId from <server>/old, which only the older private layout has (else left empty).
-const readOpt = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 const sharedPrefix = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i; };
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -90,23 +88,21 @@ function pickClient(fileName, opts) {
   return { client: null, tried };
 }
 
-// ---- server tables ------------------------------------------------------------------------
-function charaTables() {
-  const health = new Map();
-  const xml = fs.readFileSync(serverPath('runtime', 'Data', 'Match', 'CharaHealth.xml'), 'utf8');
-  for (const m of xml.matchAll(/<Chara Id="(\d+)" HP="(\d+)"\/>\s*;([^\s<]+)/g)) health.set(norm(m[3]), { itemId: +m[1], hp: +m[2], itemName: m[3] });
-  const res = new Map();
-  const cs = readOpt(oldServerPath('Server.Match/Data/Enums/CharaResId.cs'));
-  for (const m of cs.matchAll(/^\s*(\w+)\s*=\s*(\d+)/gm)) res.set(norm(m[1].replace(/Famele/, 'Female').replace(/NBGril/, 'NBgirl')), { charaResId: +m[2], resName: m[1] });
-  return { health, res };
+// ---- character items ----------------------------------------------------------------------
+// item name -> { itemId, hp, itemName }: the client's Character.pef ITEMID (V3.24 has them), else item-ids.json chara (Cross has
+// none); hp = the Character.pef HP of that name, else packHp (an item name with no block of its own: AcidPol -> SWAT_Male)
+let pefCharas = null, tableIds = null;
+const pefChara = (name) => (pefCharas ??= new Map(Object.entries(pef('Character').Character ?? {}).filter(([, v]) => v?._ResPath)
+  .map(([k, v]) => [norm(k), { itemId: v.ITEMID ?? null, hp: v.HP ?? null, itemName: k }]))).get(norm(name));
+function charaItem(name, packHp = null) {
+  tableIds ??= new Map(Object.entries(ITEM_IDS.chara).map(([k, id]) => [norm(k), { itemId: id, itemName: k }]));
+  const p = pefChara(name), t = tableIds.get(norm(name));
+  if (p?.itemId) return { ...p, hp: p.hp ?? packHp };
+  return t && { ...t, hp: p?.hp ?? packHp };
 }
-// a character the server's CharaHealth.xml does not list: the client's Character.pef ITEMID / HP (V3.24 has them; Cross has none)
-let pefCharas = null;
-function pefChara(name) {
-  pefCharas ??= new Map(Object.entries(pef('Character').Character ?? {}).filter(([, v]) => v?.ITEMID).map(([k, v]) => [norm(k), { itemId: v.ITEMID, hp: v.HP ?? null, itemName: k }]));
-  return pefCharas.get(norm(name));
-}
-// pack name -> CharaHealth item names (first = primary). Unlisted packs are matched by their own name.
+// the HP of a pack: its own Character.pef block, else the first of its item names that has one
+const packHp = (pack, names) => [pack, ...names].map((n) => pefChara(n)?.hp).find((h) => h != null) ?? null;
+// pack name -> character item names (first = primary). Unlisted packs are matched by their own name.
 const CHARA_ITEMS = {
   SWAT_Male: ['AcidPol', 'SWAT_Male', 'Reinforced_SWAT_Male'], SWAT_Female: ['KeenEyes', 'SWAT_Female', 'Reinforced_SWAT_Female'],
   REBEL_Male: ['RedBulls', 'Reinforced_REBEL_Male'], REBEL_Female: ['Tarantula', 'Reinforced_REBEL_Female'],
@@ -121,14 +117,9 @@ const CHARA_ITEMS = {
   SWAT_Female_P1000: ['KeenEyes_P1000'], 'SWAT_Female_SWAT-Sniper': ['KeenEyes_SWAT-Sniper'],
   'REBEL_Male(Red Bulls_Ninja)': ['RedBulls_Ninja'],
 };
-const CHARA_RES = { 'D-Fox': 'DFox', 'REBEL_Female(Tarantula_P1000)': 'REBEL_Female_P1000', 'REBEL_Female(Tarantula_Somalian-Pirate)': 'Tarantula_SomalianPirate',
-  'REBEL_Female(ViperRed_General)': 'REBEL_ViperRed_General', 'REBEL_Female(ViperRed_Matilda)': 'REBEL_ViperRed_Matilda', 'REBEL_Female(ViperRed_NBgirl)': 'REBEL_ViperRed_NBgirl',
-  'REBEL_ViperRed_Kopassus_': 'REBEL_Viper_Kopassus', 'REBEL_ViperRed_Shadow_': 'REBEL_ViperShadow', 'SWAT_Female_SWAT-Sniper': 'SWAT_Female_SWATSniper', Hide_Gign: 'Hide_GIGN',
-  'REBEL_Male(Red Bulls_Ninja)': 'Redbulls_Ninja' };
 
-// [RECRIADO] packs no client gives an item: a hand-made id (free in the server's 601xxx range; db/init/001_init.sql system_shop
-// has the same row) so the model can be equipped. HP 120 = the Reinforced characters' value.
-const MADE_ITEMS = { Bella_Belly: { itemId: 601900, itemName: 'Bella Belly', hp: 120 } };
+// [RECRIADO] packs no client gives an item (id: item-ids.json chara) so the model can be equipped. HP 120 = the Reinforced characters' value.
+const MADE_ITEMS = { Bella_Belly: { itemName: 'Bella Belly', hp: 120 } };
 
 // ---- characters ---------------------------------------------------------------------------
 // Domi_*: V3.24 Domination dinosaurs (own skeletons, like Dino_*)
@@ -163,7 +154,6 @@ async function exportChars({ only, maxTex, embedClips, dry, log }) {
     const m = f.match(/^(Chara_.+)\.i3Pack$/i);
     if (m && !NOT_PLAYABLE.test(m[1])) names.add(m[1].slice(6));
   }
-  const { health, res } = charaTables();
   const picks = [...names].sort().map((name) => ({ name, ...pickClient(`Chara_${name}.i3Pack`) }));
   // reference skeletons = 3PV body LOD (index 1) of the family models
   const refSkel = {};
@@ -180,21 +170,19 @@ async function exportChars({ only, maxTex, embedClips, dry, log }) {
     const famDef = fam && FAMILIES[fam.family];
     const id = slug(p.name);
     const itemNames = CHARA_ITEMS[p.name] || [p.name];
-    let items = itemNames.map((n) => health.get(norm(n))).filter(Boolean);
-    if (!items.length) items = itemNames.map((n) => pefChara(n)).filter(Boolean);
-    if (!items.length && MADE_ITEMS[p.name]) items = [MADE_ITEMS[p.name]];
-    const r = res.get(norm(CHARA_RES[p.name] || p.name));
+    const hp = packHp(p.name, itemNames);
+    const items = itemNames.map((n) => charaItem(n, hp)).filter(Boolean).map((it) => ({ ...it, ...MADE_ITEMS[p.name] }));
     const itemId = items[0]?.itemId ?? null;
     const team = itemId ? (String(itemId).startsWith('601') ? 'red' : 'blue') : /^REBEL|Bella/i.test(p.name) ? 'red' : 'blue';
     const isBase = famDef?.id === id;
     const extra = {
       id, pack: `Chara_${p.name}.i3Pack`, client: p.client.key, sourceVersion: p.client.version, itemId, itemName: items[0]?.itemName ?? null, hp: items[0]?.hp ?? null,
-      itemIds: items.map((i) => i.itemId), charaResId: r?.charaResId ?? null, family: fam?.family ?? null,
+      itemIds: items.map((i) => i.itemId), family: fam?.family ?? null,
       clipsFrom: famDef && !isBase && !embedClips ? famDef.id : null, extraBones: fam?.extraBones?.length ? fam.extraBones : undefined,
       sourceStatus: p.tried,
     };
-    if (!itemId) extra.note = 'no CharaHealth.xml item for this pack';
-    if (dry) { log(`chara ${p.name} <- ${p.client.key} id=${id} team=${team} item=${itemId} res=${extra.charaResId} family=${fam?.family}`); slot[i] = { entry: { name: id, ...extra, team } }; return; }
+    if (!itemId) extra.note = 'no item id for this pack (Character.pef ITEMID, item-ids.json chara)';
+    if (dry) { log(`chara ${p.name} <- ${p.client.key} id=${id} team=${team} item=${itemId} family=${fam?.family}`); slot[i] = { entry: { name: id, ...extra, team } }; return; }
     // same pack in the other clients, the shared equipment / clan maps, then every other character pack (skins reuse maps)
     const others = [...CLIENTS.filter((c) => c !== p.client).map((c) => path.join(c.pack, `Chara_${p.name}.i3Pack`)),
       ...['Chara_Equip', 'Chara_Clan', 'Chara_ClanMarkContents'].flatMap((n) => CLIENTS.map((c) => path.join(c.pack, n + '.i3Pack'))),
@@ -224,22 +212,27 @@ function weaponTables() {
     for (const k of Object.keys(o)) walk(o[k], p + '/' + k);
   };
   walk(W.WeaponList, '');
-  const stats = new Map();
-  const xml = fs.readFileSync(serverPath('runtime', 'Data', 'Match', 'ItemStatistics.xml'), 'utf8');
-  for (const m of xml.matchAll(/<Statistic Id="(\d+)"\s+Name="([^"]*)"/g)) stats.set(+m[1], m[2]);
-  const items = list.filter((w) => w._ResName && w._ClassType !== undefined && w._Number !== undefined).map((w) => {
+  // item-ids.json weapons: a block's older ids, as more items of it; as in cross/weapons/weapons.json they win over another
+  // block's own number (508002 = Grenade/FlashBang, not Item/Ammo)
+  const older = new Map(Object.entries(ITEM_IDS.weapons).map(([id, src]) => [+id, src]));
+  const own = list.filter((w) => w._ResName && w._ClassType !== undefined && w._Number !== undefined).map((w) => {
     const S = (w._UsageType ?? 0) + 1, C = w._ClassType, N = w._Number;
     const itemId = C < 100 ? S * 100000 + C * 1000 + N : S * 1000000 + C * 1000 + N;
-    return { itemId, key: w.key, res: w._ResName, skin: w._ResName_I3S || w._ResName_i3S || null, classType: C, family: w.LinkedToCharaAI || null, inServer: stats.has(itemId), serverName: stats.get(itemId) || null };
+    return { itemId, key: w.key, src: w.group.split('/').slice(-2).join('/'), res: w._ResName, skin: w._ResName_I3S || w._ResName_i3S || null, classType: C, family: w.LinkedToCharaAI || null };
   });
+  const items = own.filter((it) => (older.get(it.itemId) ?? it.src) === it.src);
+  for (const [id, src] of older) {
+    const it = own.find((x) => x.src === src);
+    if (it && !items.some((x) => x.itemId === id)) items.push({ ...it, itemId: id });
+  }
   // weapons only V3.24 has (lib/cross-weapons.mjs contentWeapons: own ITEMID, a clashing one moved), after the Cross ones
   for (const it of contentWeapons().items) {
     const w = it.w, itemId = it.itemId, C = itemId >= 1_000_000 ? Math.floor(itemId / 1000) % 1000 : Math.floor(itemId / 1000) % 100;
-    items.push({ itemId, key: it.key, res: w._ResName, skin: w._ResName_I3S || w._ResName_i3S || null, classType: C, family: w.LinkedToCharaAI || null, inServer: stats.has(itemId), serverName: stats.get(itemId) || null });
+    items.push({ itemId, key: it.key, res: w._ResName, skin: w._ResName_I3S || w._ResName_i3S || null, classType: C, family: w.LinkedToCharaAI || null });
   }
   const tc = pefTables().get('texture_change_Weapon')?.['i3s reference']?.Weapon || {}; // a client without it: no skins
   // Champion Claymore (3.123 ITEMID 407113 + its texture-only skin pack) is not in PBCross: no entry, nothing to export.
-  return { items, stats, tc };
+  return { items, tc };
 }
 
 // stem -> [pack files] over every Weapon_* pack of the three clients (attachment maps such as dotsight / silencer /
@@ -301,7 +294,7 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
     if (!bodyCache.has(n)) bodyCache.set(n, { name: n, ...pickClient(`Weapon_${n}.i3Pack`, { lodSel: 'first' }) });
     return bodyCache.get(n);
   };
-  const { items, tc, stats } = weaponTables();
+  const { items, tc } = weaponTables();
   // texture-change skins with no pack of their own: Medical_Kit_PBNC6 (_ResName MedicalKit_PBNC6, no _ResName_I3S) exists only
   // as a skin key under Medical_Kit/Medical_Kit.I3S in texture_change_Weapon.pef, so its model is that base .I3S. A pack only
   // another client has counts only with a body: V3.24's texture-only Weapon_FG42_Gold stays the skin of Cross' FG42 Gold
@@ -312,9 +305,6 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
     if (!base || (byNorm.has(norm(it.res)) && (seen.get(norm(it.res)) === KEY || body(it.res)?.client))) continue;
     it.skin = it.res; it.res = base.split('/')[0]; it.packless = true;
   }
-  // packs unknown to the 2017 Weapon.pef (newer weapons): match the ItemStatistics.xml display name
-  const statsByName = new Map();
-  for (const [id, nm] of stats) (statsByName.get(norm(nm)) || statsByName.set(norm(nm), []).get(norm(nm))).push(id);
   const DUAL = new Set([14, 15, 18, 35]);
   const famClass = new Map();
   for (const it of items) for (const f of [it.family, it.res]) if (f && !famClass.has(slug(f))) famClass.set(slug(f), it.classType);
@@ -332,8 +322,6 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
     for (const n of cands) for (const c of CLIENTS) { const f = path.join(c.pack, `Weapon_${names.has(n) ? n : byNorm.get(norm(n)) || n}.i3Pack`); if (f !== exclude && fs.existsSync(f) && !out.includes(f)) out.push(f); }
     return out;
   };
-  // Packs whose item name does not match ItemStatistics.xml by name (checked by hand).
-  const PACK_ITEM_OVERRIDES = { "Weapon_M-7Knife": 301001 /* ItemStatistics 301001 Name="M-7" */, "Weapon_L115A1_Gold": 105015 /* Name="L115A1 G" */ };
   const entries = [], slot = [], members = [], skinStats = { listed: 0, exported: 0, noTextures: [], shadowed: [] };
   // phase 1 (here, in target order): inspect each pack. slot[seq] = a skipped pack; members = the packs to export.
   // a Cross _ResName can name the model file inside a pack rather than the pack (Weapon_MP7 holds MP7_DotSight.I3CHR,
@@ -370,15 +358,16 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
     const byName = (resOf.get(norm(n)) || []).filter((it) => (it.skin && norm(it.skin) === norm(n)) || (!it.skin || it.skin === it.res || !body(it.skin)?.client) && norm(it.res) === norm(n));
     const own = byName.length ? byName : ownByInner(n);
     const main = own.find((it) => norm(it.key) === norm(n) && (!it.skin || norm(it.skin) === norm(n))) || own.find((it) => !it.skin || norm(it.skin) === norm(n)) || own[0];
-    const statIds = !main ? (PACK_ITEM_OVERRIDES[`Weapon_${n}`] ? [PACK_ITEM_OVERRIDES[`Weapon_${n}`]] : statsByName.get(norm(n)) || []) : [];
+    // a pack no block names (newer weapons): item-ids.json weaponPacks
+    const statIds = !main ? ITEM_IDS.weaponPacks[`Weapon_${n}`] ?? [] : [];
     const statId = statIds.find((i) => DUAL.has(classOfId(i)) === /dual/i.test(n)) ?? statIds[0] ?? null;
     const famRaw = main?.family || familyNames.find((f) => norm(n).startsWith(norm(f))) || n.split('_')[0];
     const pack = `Weapon_${n}`, id = LEGACY_IDS[pack] || slug(n);
     const skinItems = own.filter((it) => it.skin && norm(it.skin) !== norm(n) && norm(it.res) === norm(n));
     const extra = {
-      client: b.client.key, sourceVersion: b.client.version, itemId: main?.itemId ?? statId, itemSource: main ? 'Weapon.pef' : statId ? 'ItemStatistics.xml name' : null, itemIds: [...new Set([...own.filter((it) => !skinItems.includes(it)).map((it) => it.itemId), ...statIds])],
-      inServer: own.some((it) => it.inServer) || !!statId, classType: main?.classType ?? (statId ? classOfId(statId) : null), family: slug(famRaw), animSet: main?.family ?? null,
-      items: own.map((it) => ({ itemId: it.itemId, key: it.key, skin: skinItems.includes(it) ? it.skin : null, inServer: it.inServer })), sourceStatus: b.tried,
+      client: b.client.key, sourceVersion: b.client.version, itemId: main?.itemId ?? statId, itemSource: main ? 'Weapon.pef' : statId ? 'item-ids.json' : null, itemIds: [...new Set([...own.filter((it) => !skinItems.includes(it)).map((it) => it.itemId), ...statIds])],
+      classType: main?.classType ?? (statId ? classOfId(statId) : null), family: slug(famRaw), animSet: main?.family ?? null,
+      items: own.map((it) => ({ itemId: it.itemId, key: it.key, skin: skinItems.includes(it) ? it.skin : null })), sourceStatus: b.tried,
     };
     if (extra.classType == null && famClass.has(extra.family)) { extra.classType = famClass.get(extra.family); extra.classFrom = 'family'; }
     const kind = KIND[extra.classType] || 'unknown';
@@ -417,7 +406,7 @@ async function exportWeapons({ only, maxTex, skins, dry, log }) {
       const sid = slug(s.skin);
       if (!skinGroups.has(sid)) skinGroups.set(sid, { modelTaken: modelIds.has(sid), items: [] });
       skinGroups.get(sid).items.push({ seq: skinSeq++, sid, skin: s.skin, packless: !!s.packless, lod0, wanted, pack: m.pack, id: m.id, kind: m.kind, packDir: m.packDir,
-        client: m.client, extra: m.extra, texFallback: okTex.get(seq), sItems: m.skinItems.filter((it) => norm(it.skin) === norm(s.skin)).map((it) => ({ itemId: it.itemId, inServer: it.inServer })) });
+        client: m.client, extra: m.extra, texFallback: okTex.get(seq), sItems: m.skinItems.filter((it) => norm(it.skin) === norm(s.skin)).map((it) => ({ itemId: it.itemId })) });
     }
   }
   const sOut = (await runPool('skinGroup', [...skinGroups.values()].map((g) => ({ ...g, maxTex })))).flat().sort((a, b) => a.seq - b.seq);
@@ -512,7 +501,7 @@ const JOB = {
       if (taken) return { seq: k.seq, status: 'shadowed', skin: k.skin };
       try {
         const e = exportWeapon({ pack: k.pack, id: k.sid, kind: k.kind, packDir: k.packDir, texFallback: k.texFallback, texOverride: (p) => swap.get(stem(normPath(p))) || null,
-          extra: { ...k.extra, itemId: k.sItems[0].itemId, itemIds: k.sItems.map((it) => it.itemId), inServer: k.sItems.some((it) => it.inServer), items: undefined,
+          extra: { ...k.extra, itemId: k.sItems[0].itemId, itemIds: k.sItems.map((it) => it.itemId), items: undefined,
             skinOf: k.id, skin: k.skin, skinClient: lib.client, skinVersion: CLIENTS.find((c) => c.key === lib.client)?.version, skinMapsFrom: new Set(Object.values(lib.from)).size > 1 ? lib.from : undefined,
             skinMaps: [...swap.keys()], skinMapsMissing: k.packless ? k.wanted : undefined } }, { log: () => {}, maxTex, dds: true });
         taken = true;
@@ -548,7 +537,7 @@ async function main() {
     const list = dry ? r.entries : writeIndex(idx, 'weapons', r.entries, !only);
     report.weapons = { exported: r.entries.length, indexed: list.length, models: list.filter((e) => !e.skinOf).length, skins: list.filter((e) => e.skinOf).length,
       textured: list.filter((e) => e.textured).length, untextured: list.filter((e) => !e.textured).map((e) => e.id), withItemId: list.filter((e) => e.itemId).length,
-      inServer: list.filter((e) => e.inServer).length, byClient: Object.fromEntries(CLIENTS.map((c) => [c.key, list.filter((e) => e.client === c.key).length])),
+      byClient: Object.fromEntries(CLIENTS.map((c) => [c.key, list.filter((e) => e.client === c.key).length])),
       bytesMB: dry ? 0 : mb(dirBytes(path.join(OUT, 'weapons', 'models'))), skinItemsListed: r.skinStats.listed, skinsWithoutTextures: r.skinStats.noTextures, skinsShadowedByModel: r.skinStats.shadowed.length, skipped: r.skipped };
   }
   // lists print as their length, except the skipped packs and their reasons

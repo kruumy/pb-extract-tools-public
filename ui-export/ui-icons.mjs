@@ -25,11 +25,10 @@
 //            _UIShapeIndex is the shape inside it (no concatenation). itemId = class * 100000 + _GroupIndex
 //            (server ComDiv.GetIdStatics): _Type 0 -> class 16 (checked on 12 server coupons, e.g. 1600065
 //            BulletProofVestGM), _Type 1 -> class 18 (RBoxes 1800120/121/131), _Type >= 17 -> class = _Type
-//            (checked for 28: BBoxes 2800001/12/17). Class 17 "1701GGG" ids (count variant of maintenance
-//            group GGG, checked on 5 server names) are aliased only when the server Data references them.
+//            (checked for 28: BBoxes 2800001/12/17).
 //            SetGoods (_GoodsId, packages) -> BtImgSet_ItemCash_Set{n} for _UITexType "Set".
 
-import { clientPath, rel, serverPath } from '../lib/paths.mjs';
+import { clientPath, rel } from '../lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +41,6 @@ import { decodeVTexImage } from './vtex-crypt.mjs';
 const ICONS = path.join(OUT, 'icons');
 const SCRIPT_PACK = clientPath('Pack', 'Script.i3Pack');
 fs.statSync(clientPath('Pack', 'UI_V12_VTexList_Template.i3Pack')); // the V12 icon sheets: a client without them has nothing to export here
-const SERVER_DATA = serverPath('runtime', 'Data');
 const BRAZIL = 1;
 
 // ---- inputs --------------------------------------------------------------------------------------
@@ -103,18 +101,11 @@ function equipJobs(E, T) {
   }
   return jobs;
 }
-function serverIds() {
-  const ids = new Set();
-  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name);
-    if (e.isDirectory()) walk(p); else if (/\.(xml|json)$/i.test(e.name)) for (const m of fs.readFileSync(p, 'latin1').matchAll(/\b1[5-9]\d{5}\b|\b2\d{6}\b/g)) ids.add(+m[0]); } };
-  if (fs.existsSync(SERVER_DATA)) walk(SERVER_DATA);
-  return ids;
-}
 function goodsJobs(G) {
   const U = G.UITemplate, lists = {};
   for (const k of imageKeys(U)) (lists[U[k].Type] ||= []).push(U[k].Name);
   const listOf = { 0: U.MAINTENANCE, 1: U.EXPENDABLE, 28: U.BBOX, 29: U.BBOX };
-  const jobs = [], byGroup0 = new Map();
+  const jobs = [];
   for (const [name, v] of Object.entries(G.ShopItem)) {
     if (typeof v !== 'object' || v._GroupIndex == null) continue;
     const cls = v._Type === 0 ? 16 : v._Type === 1 ? 18 : v._Type;
@@ -126,18 +117,14 @@ function goodsJobs(G) {
     // unverified item class with tex 0 / shape 0 = the .pef default (e.g. every SC_CashPerExp_*), not a real cell
     if (!(v._Type in listOf) && !v._UITexIndex && !v._UIShapeIndex) j.reason = `_Type ${v._Type}: UI index 0/0 is the unset default`;
     jobs.push(j);
-    if (v._Type === 0) byGroup0.set(v._GroupIndex, j);
   }
-  // class 17 count variants of maintenance items, only for ids the server references
-  const aliases = [];
-  for (const id of serverIds()) if (Math.floor(id / 100000) === 17 && Math.floor(id / 1000) % 100 === 1 && byGroup0.has(id % 1000)) aliases.push([id, byGroup0.get(id % 1000).id]);
   for (const [name, v] of Object.entries(G.SetGoods)) {
     if (typeof v !== 'object' || v._GoodsId == null) continue;
     const set = v._UITexType === 'Set' ? lists[U.SET]?.[v._UITexIndex] : null;
     jobs.push({ family: 'goods', id: v._GoodsId, name, kind: 'set-goods', set, index: v._UIShapeIndex,
       reason: set ? null : `_UITexType ${v._UITexType}: atlas list not identified` });
   }
-  return { jobs, aliases };
+  return { jobs };
 }
 
 // ---- cells ---------------------------------------------------------------------------------------
@@ -197,7 +184,6 @@ function main() {
       ...(c.j.listRule && c.j.listRule !== 'verified' ? { listRule: c.j.listRule } : {}) };
     if (sheetOut) sheet.push({ rgba, uw, vh, key: `${c.j.family}/${c.j.id}` });
   }
-  for (const [alias, id] of goods.aliases) if (icons[id] && !icons[alias]) icons[alias] = { ...icons[id], aliasOf: id, idRule: 'alias: class 17 sub 01 = count variant of maintenance group (server Data names)' };
 
   // Kunai 301107 (Melee/Kunai) has no UI shape in the .pef; the exe runs it as the Dual_Kunai (315008), so it shows that icon
   if (icons[315008] && !icons[301107]) { icons[301107] = { ...icons[315008], aliasOf: 315008, idRule: 'alias: Kunai 301107 is the Dual_Kunai blade pair (no shape in the .pef)' }; delete missing[301107]; }
@@ -206,7 +192,7 @@ function main() {
   const index = {
     format: 'pb-ui-icons/1', version: 'v12', generated: new Date().toISOString(), tool: 'tools/ui-export/ui-icons.mjs',
     notes: 'status/frame record as out/ui/README.md. sheet = one PNG per id (x=y=0). ' +
-      'Cell rules and their checks: header of tools/ui-export/ui-icons.mjs. idRule/listRule present = not verified against server data.',
+      'Cell rules and their checks: header of tools/ui-export/ui-icons.mjs. idRule/listRule present = inferred, not verified.',
     summary: { icons: count(icons), missing: count(missing), goods: Object.values(goodsOut).filter(g => g.sheet).length, goodsMissing: Object.values(goodsOut).filter(g => !g.sheet).length, duplicatesSkipped: dup.length },
     icons, missing, goods: goodsOut,
   };

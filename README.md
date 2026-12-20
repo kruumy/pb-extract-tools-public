@@ -28,7 +28,7 @@ node pbx.mjs run <step> <client dir> <out dir>
 node pbx.mjs unpack <pack.i3Pack ...> --out <dir>
 ```
 
-What the client doesn't hold (item IDs, weapon stats, titles, map objects) comes from the server data in `server-data/`.
+Everything comes from the client. The item IDs it doesn't number itself (characters, head gear, some older weapon IDs) are in `item-ids.json`.
 Point Blank Cross takes about 2.5 minutes and 5 GB.
 
 ## More
@@ -38,5 +38,5 @@ Point Blank Cross takes about 2.5 minutes and 5 GB.
 
 ## Legal
 
-This repository has no game assets, executables or decompiled game code. `server-data/` holds original server data (match XMLs and part of a database seed) the export needs. Point Blank, its formats, its assets and that data belong to Zepetto.
+This repository has no game assets, executables, server data or decompiled game code. Point Blank, its formats and its assets belong to Zepetto.
 Don't redistribute exported assets.

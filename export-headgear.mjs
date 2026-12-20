@@ -2,8 +2,7 @@
 // PB 2017 head accessories (masks, berets, hats, helmets) -> glTF, one GLB per 2017 equipment x character family.
 // Pure Node ESM; geometry/material code is tools/export-model.mjs (materialFactory / buildPrimitive / addSkeletonNodes).
 //
-//   node web-poc/tools/export-headgear.mjs            # sold head/face/beret items + default helmets -> public/assets/equip
-//   node web-poc/tools/export-headgear.mjs --all      # every 3.123 ITEMID that maps to a 2017 entry (not only sold ones)
+//   node web-poc/tools/export-headgear.mjs            # head/face/beret items + default helmets -> public/assets/equip
 //   node web-poc/tools/export-headgear.mjs --list     # mapping only (no write)
 //   node web-poc/tools/export-headgear.mjs --charas   # only re-apply the costume rule to index.json charas (no GLB export)
 // PB_JOBS=N: entries (one per item / default helmet, all families) built N at a time in worker threads (default min(4, cores)).
@@ -25,21 +24,18 @@
 //   bandana, hair, cap). [INFERIDO]: the 2017 Character.pef has no entry for these packs and the client has no
 //   Equip_Helmet_<costume> pack; the family HelmetDefault on them pokes through the head (Gangster ViperRed's cap brim
 //   out of the afro, Android Tarantula under the Tarantula beanie), and every 3.123 Skin says _Equipment.Headgear 0.
-// Server itemId -> PBCross entry: the ids are the server's (system_shop item_name, see serverItemKeys: Facegear/Head/Beret
-//   ITEMID + key "A_F_Jason_Latin_Bahamas", "A_H_BF_CowboyHat-CTF+CowboyHat-FR", "A_E_Beret_Black"). The PBCross pef has no
-//   ITEMID; the id is only identity, the geometry comes from PBCross. Matched by normalised name to the Cross key / ResLocalPath
-//   leaf (class 8 -> Mask, class 27 -> Beret, class 7 -> Mask/Event/Head). Items PBCross does not have match nothing (dropped).
-//   [INFERIDO] name match: no id table links the two clients.
+// itemId -> PBCross entry: item-ids.json equip (id -> Equipment.pef Category/Key; the PBCross pef has no ITEMID). The id is only
+//   identity, the geometry comes from PBCross. Slot by the id's class: 7 head, 8 face, 27 beret.
 //
 // Output: public/assets/equip/<key>/<Family>.glb (+ <key>/tex/*.png shared by the families) and equip/index.json
 //   { charas: { <chars id>: { family, helmet } }, entries: { <key>: { cat, pef, replacesHelmet, files: {Family: path} } },
-//     items: { <itemId>: { key, slot: head|face|beret, name3 } } }.
+//     items: { <itemId>: { key, slot: head|face|beret, name: Equipment.pef key } } }.
 // GLB layout = weapons: AxisRotate (i3 -> three) > HelmetDummy (origin) > meshes; the runtime strips AxisRotate and
 // parents HelmetDummy's content to HelmetPointDummy (src/game/charEquip.ts). Never deletes public/assets folders:
 // files are overwritten in place.
-import { BASE, assetPath, clientPath, dbInitPath, oldServerPath, packFile, rel } from './lib/paths.mjs';
+import { BASE, assetPath, clientPath, packFile, rel } from './lib/paths.mjs';
 import { pef } from './lib/pef.mjs';
-import { copyRows, shopItemNames, visibleShopIds } from './lib/server.mjs';
+import { ITEM_IDS } from './lib/item-ids.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -58,7 +54,7 @@ const MAX_TEX = 512;
 const JOBS = Number(process.env.PB_JOBS) || Math.min(4, os.availableParallelism());
 const rj = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
 
-const NOTE = 'Head accessories of the PB 2017 client per character family. entries[key].files[family] = GLB (AxisRotate > HelmetDummy > meshes), attached at the chara HelmetPointDummy. replacesHelmet = beret / hat / helmet (drawn instead of the default helmet); masks are worn under it. charas[id].helmet = the default helmet entry, null = costume with its own head (none). items = server itemId -> entry ([INFERIDO] 3.123 key <-> 2017 name match). [INFERIDO] parts-built charas of another client (V3.24) take the family of the character their item name starts with (AcidPol = SWAT_Male, KeenEyes = SWAT_Female, RedBulls = REBEL_Male, Tarantula = REBEL_Female).';
+const NOTE = 'Head accessories of the PB 2017 client per character family. entries[key].files[family] = GLB (AxisRotate > HelmetDummy > meshes), attached at the chara HelmetPointDummy. replacesHelmet = beret / hat / helmet (drawn instead of the default helmet); masks are worn under it. charas[id].helmet = the default helmet entry, null = costume with its own head (none). items = itemId -> entry (item-ids.json equip; a client with its own ITEMID: that). [INFERIDO] parts-built charas of another client (V3.24) take the family of the character their item name starts with (AcidPol = SWAT_Male, KeenEyes = SWAT_Female, RedBulls = REBEL_Male, Tarantula = REBEL_Female).';
 
 export const FAMILIES = ['SWAT_Male', 'SWAT_Female', 'REBEL_Male', 'REBEL_Female', 'ViperRed', 'D-Fox', 'Leopard', 'Hide', 'Bella', 'Chou'];
 
@@ -193,77 +189,17 @@ function exportScene(hit, { key, family, overrides }) {
   return { file: `${key}/${family}.glb`, source: P.source + ':' + hit.name, tris: check.tris, textures: check.images, missing: [...mats.missing], meshes: meshNames, root: sk.bones[0]?.name ?? null };
 }
 
-// ---- server itemId -> 2017 entry ------------------------------------------------------------------------------------
-const n3 = (k) => k.replace(/^A_[FHE]_/, '').replace(/^[A-Z]{2}_/, '').split('+')[0].replace(/-(CTF|FR)$/, '').replace(/^Jason_/, '').replace(/^Beret_/, '');
-const nn = (s) => String(s).toLowerCase().replace(/^mask_/, '').replace(/_mask$/, '').replace(/^beret/, '').replace(/mask$/, '').replace(/[^a-z0-9]/g, '');
+// ---- itemId -> Cross entry ----------------------------------------------------------------------------------------
 const SLOT = { 7: 'head', 8: 'face', 27: 'beret' };
-const CATS = { 7: ['Event', 'Head', 'Mask'], 8: ['Mask'], 27: ['Beret'] };
 
-// Server item key per id: the system_shop rows of the server DB seed (old/runtime/db-init/*.sql, or the pg_dump
-// COPY block of db/init/001_init.sql in the public layout; item_name = the equipment key "A_F_Jason_Latin_Trinidad" where the seed kept it), then the seed's names and ItemStatistics.xml (lib/server.mjs shopItemNames,
-// keys or display names). Keys first: a display name ("Skull Mask") can match another Cross entry than the key.
-function serverItemKeys() {
-  const pairs = [];
-  const dir = oldServerPath('runtime', 'db-init');
-  if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.sql')).sort())
-    for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/\((\d{6,7}), '(A_[FHE]_[^']+)'/g)) pairs.push([+m[1], m[2]]);
-  const pub = dbInitPath('001_init.sql');
-  if (fs.existsSync(pub)) for (const [id, key] of copyRows(fs.readFileSync(pub, 'utf8'), 'system_shop')) if (/^\d{6,7}$/.test(id) && /^A_[FHE]_/.test(key)) pairs.push([+id, key]);
-  for (const [id, [n]] of Object.entries(shopItemNames())) pairs.push([+id, n]);
-  return pairs;
-}
-
-// [INFERIDO] looser keys for names the exact key misses: word order and spelling differ between the server and the Cross pef
-// ("WC2014_Argentina" / "Mask_WC_Argentina2014", "Mask Alien - Blue Eye" / "AlienBlueEyes", "Red Bulls Egg" / "Egg_Redbulls_Mask").
-// `tok` = the sorted words (camelCase and digits split, plural s dropped, mask / jason / hat / helmet / headgear dropped);
-// `chr` = the sorted letters of those words. Taken only when one Cross entry of the category has that key; a `chr` match also
-// needs a word in common or the same words up to letter order ("Kopassus" / "Kopasuss"), not just the same letters overall.
-const words = (s) => String(s).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([a-zA-Z])(\d)|(\d)([a-zA-Z])/g, '$1$3 $2$4').toLowerCase()
-  .split(/[^a-z0-9]+/).filter(Boolean).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w)).map((w) => (w === 'worldcup' ? 'wc' : w))
-  .filter((w) => !['mask', 'jason', 'hat', 'helmet', 'headgear'].includes(w));
-const LOOSE = { tok: (s) => words(s).sort().join(' '), chr: (s) => words(s).join('').split('').sort().join('') };
-const letters = (w) => w.split('').sort().join('');
-const near = (a, b) => { const wa = words(a), wb = words(b); return wa.some((w) => wb.includes(w)) || wa.map(letters).sort().join() === wb.map(letters).sort().join(); };
-// server names misspelled in the seed (system_shop item_name)
-const TYPO = { 'Coboy Hat': 'Cowboy Hat' };
-
+/** item-ids.json equip -> { <itemId>: { cat, k17, slot } } for the entries this client has. */
 export function mapItems(e17) {
-  const idx = {}, loose = {};
-  for (const [cat, o] of Object.entries(e17)) {
-    const m = (idx[cat] = new Map());
-    const l = (loose[cat] = { tok: new Map(), chr: new Map() });
-    for (const [k, v] of Object.entries(o)) for (const n of [k, (v.ResLocalPath || '').split('/').pop()]) {
-      const x = nn(n); if (x && !m.has(x)) m.set(x, k);
-      for (const [t, f] of Object.entries(LOOSE)) { const y = f(n); if (y) (l[t].get(y) || l[t].set(y, new Set()).get(y)).add(k); }
-    }
-  }
   const items = {};
-  for (const [id, k3] of serverItemKeys()) {
-    const cls = Math.floor(id / 100000);
-    if (!SLOT[cls] || items[id]) continue;
-    const want = nn(n3(k3));
-    for (const cat of CATS[cls]) {
-      const k17 = idx[cat]?.get(want);
-      if (k17) { items[id] = { cat, k17, slot: SLOT[cls], name3: k3 }; break; }
-    }
-  }
-  for (const t of Object.keys(LOOSE)) for (const [id, k3] of serverItemKeys()) {
-    const cls = Math.floor(id / 100000);
-    if (!SLOT[cls] || items[id]) continue;
-    const name = n3(TYPO[k3] ?? k3), want = LOOSE[t](name);
-    for (const cat of CATS[cls]) {
-      const ks = want && loose[cat]?.[t].get(want), k = ks?.size === 1 ? [...ks][0] : null;
-      if (k && (t !== 'chr' || [k, (e17[cat][k].ResLocalPath || '').split('/').pop()].some((n) => near(name, n)))) { items[id] = { cat, k17: k, slot: SLOT[cls], name3: k3, match: t }; break; }
-    }
+  for (const [id, ck] of Object.entries(ITEM_IDS.equip)) {
+    const cat = ck.slice(0, ck.indexOf('/')), k17 = ck.slice(ck.indexOf('/') + 1);
+    if (e17[cat]?.[k17]) items[id] = { cat, k17, slot: SLOT[Math.floor(id / 100000)] };
   }
   return items;
-}
-
-function soldIds() {
-  const sold = (ids) => new Set([...ids].filter((i) => SLOT[Math.floor(i / 100000)]));
-  const visible = sold(visibleShopIds());
-  if (visible.size) return { ids: visible, source: 'system_shop (item_visible) of db/init/001_init.sql' };
-  return { ids: sold(Object.keys(shopItemNames()).map(Number)), source: 'server item names (no public DB seed)' };
 }
 
 const sceneNames = (cat, post, fam) => (cat === 'Mask' ? [`${fam}_Mask_${post}.I3S`, `${fam}_${post}.I3S`] : [`${fam}_${post}.I3S`, `${post}_${fam}_Beret.I3S`]);
@@ -418,7 +354,7 @@ function exportAvatarHeadgear(e17, chars) {
     }
     if (!Object.keys(fits).length) continue;
     entries[key] = { cat, pef: k, replacesHelmet: slot !== 'face', files: {}, fits, source: [...sources].join(' + ') };
-    if (v.ITEMID) { items[v.ITEMID] = { key, slot, name3: k }; keyOfItem.set(v.ITEMID, key); }
+    if (v.ITEMID) { items[v.ITEMID] = { key, slot, name: k }; keyOfItem.set(v.ITEMID, key); }
   }
   const byItem = new Map(Object.values(pef('Character').Character).filter((v) => v?.ITEMID).map((v) => [v.ITEMID, v]));
   const skins = new Map(Object.values(e17.Skin ?? {}).map((v) => [v.ITEMID, v]));
@@ -456,10 +392,8 @@ async function main() {
   const e17 = pef('Equipment').Equipment;
   // V3.24 layout (Head.A_H_*, Facegear, Belt ...; no HelmetDefault, no Mask): one scene per item, worn by every body
   if (!e17.Head?.HelmetDefault) return exportAvatarHeadgear(e17, chars);
-  const mapped = mapItems(e17);
-  const sold = soldIds();
-  const want = Object.entries(mapped).filter(([id]) => args.includes('--all') || sold.ids.has(Number(id)));
-  if (args.includes('--list')) { for (const [id, m] of want) console.log(`${id}\t${m.slot}\t${m.name3}\t-> ${m.cat}:${m.k17}`); console.log(`${want.length} mapped (${sold.source})`); return; }
+  const want = Object.entries(mapItems(e17));
+  if (args.includes('--list')) { for (const [id, m] of want) console.log(`${id}\t${m.slot}\t-> ${m.cat}:${m.k17}`); console.log(`${want.length} mapped`); return; }
 
   // The plan keeps the serial order: entries created in this order (key order of entries, lines of log), a key once.
   const plan = [], planned = new Set();
@@ -505,9 +439,9 @@ async function main() {
   const charas = {};
   for (const r of rows) charas[r.id] = { family: r.family, helmet: r.helmetKey && entries[r.helmetKey].files[r.family] ? r.helmetKey : r.helmet };
   const items = {};
-  for (const { id, key, m } of itemRows) if (Object.keys(entries[key].files).length) items[id] = { key, slot: m.slot, name3: m.name3 };
+  for (const { id, key, m } of itemRows) if (Object.keys(entries[key].files).length) items[id] = { key, slot: m.slot, name: m.k17 };
   const index = {
-    generated: new Date().toISOString(), tool: 'web-poc/tools/export-headgear.mjs', sold: sold.source,
+    generated: new Date().toISOString(), tool: 'web-poc/tools/export-headgear.mjs',
     note: NOTE,
     attach: 'HelmetPointDummy', charas, entries, items,
   };
@@ -515,7 +449,7 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index, null, 1));
   for (const l of log) console.log(l);
   const nf = Object.values(entries).reduce((a, e) => a + Object.keys(e.files).length, 0);
-  console.log(`${Object.keys(items).length}/${want.length} items exported (${sold.source}), ${Object.keys(entries).length} entries, ${nf} GLBs -> ${rel(OUT)}`);
+  console.log(`${Object.keys(items).length}/${want.length} items exported, ${Object.keys(entries).length} entries, ${nf} GLBs -> ${rel(OUT)}`);
 }
 
 if (!isMainThread) parentPort.on('message', ({ i, task }) => parentPort.postMessage({ i, e: buildEntry(task) }));

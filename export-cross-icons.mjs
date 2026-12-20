@@ -236,7 +236,7 @@ for (const [id, it] of Object.entries(equipIdx?.items ?? {})) {
   const e = equipIdx.entries[it.key], fam = equipFam[e?.cat], r = fam && byName[fam][e.pef];
   if (!r) continue;
   if (!icons[id]) count[fam]++;
-  icons[id] = { ...r, match: 'equip [INFERIDO]', v12: it.name3 };
+  icons[id] = { ...r, match: 'equip [INFERIDO]', v12: it.name };
 }
 
 // cash items and packages

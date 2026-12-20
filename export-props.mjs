@@ -43,7 +43,6 @@
 //   (def.clips). Bones are gltf nodes above the meshes; a clip that moves no mesh (skinned models) is left out.
 
 import { assetPath, clientPath } from './lib/paths.mjs';
-import { mapStructure } from './lib/server.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -63,10 +62,8 @@ const CLS = { object: 0xb713f4d9, box: 0x4cc77521, respawn: 0x4ce77b33, world: 0
 // Destroy-mode objectives are not CLS.object instances: Breakdown Transformer (blue) 0x3f763d11, helicopter_uh60 (red) 0x94631b06;
 // Helispot Helispot_UH60_BLUE / _RED 0x1e32413f: GINS pose identity; the model is already at its start pose (see below).
 const OBJECTIVE_CLS = new Set([0x3f763d11, 0x94631b06, 0x1e32413f]);
-// Defence (Matches Mode 5, Black Panther 52): the two objectives are plain i3Object instances. normal_Tank = Animation 258 (UltraSync 3,
-// life 6000, bar1 = red colour), armerd_Tank = 259 (UltraSync 4, life 9000, bar2 = blue colour). See objectiveAnim.
+// Defence (Matches Mode 5, Black Panther 52): the two objectives are plain i3Object instances, normal_Tank red, armerd_Tank blue.
 const DEFENCE_MAP_IDS = new Set([52]);
-const OBJECTIVE_ANIMS = new Set([256, 257, 258, 259]);
 const IDENT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const md5 = (s) => crypto.createHash('md5').update(s.toUpperCase(), 'latin1').digest('hex');
 const r4 = (v) => +v.toFixed(4);
@@ -809,19 +806,11 @@ function exportModel(id, ent, texFor, { log, clips = { named: [], folder: [] } }
   };
 }
 
-// ---- server map objects (MapStructure.xml): Map Id -> [{ id, needSync, animation, life }] ----------
-function readMapStructure() {
-  const maps = new Map();
-  for (const [id, m] of Object.entries(mapStructure()))
-    maps.set(+id, m.objects.map((o) => ({ id: o.id, needSync: o.needSync, animation: o.animation, life: o.life })));
-  return maps;
-}
-
 /** (0, 1, 0) rotated by the quaternion [x, y, z, w] */
 const quatY = ([x, y, z, w]) => [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)];
 
 // ---- main ---------------------------------------------------------------------------------------------------------
-function exportMapProps(pack, dir, mapId, IX, texFor, defs, serverMaps, log) {
+function exportMapProps(pack, dir, mapId, IX, texFor, defs, log) {
   const scene = path.join(IX.packDir, `${pack}_Scene.i3Pack`);
   if (!fs.existsSync(scene)) return { dir, error: 'no _Scene pack' };
   const { ver, records } = readGINS(fs.readFileSync(scene));
@@ -834,7 +823,7 @@ function exportMapProps(pack, dir, mapId, IX, texFor, defs, serverMaps, log) {
     const ent = IX.byMd5.get(r.md5);
     if (!ent) { unresolved.push({ name: r.name, md5: r.md5 }); continue; }
     const id = stem(ent.path).replace(/[^\w.-]+/g, '_');
-    // Destroy objectives: blue = Transformer / *_BLUE, red = helicopter_uh60 / *_RED (the server's Obj with Animation 257 / 256)
+    // Destroy objectives: blue = Transformer / *_BLUE, red = helicopter_uh60 / *_RED
     const defence = mapId != null && DEFENCE_MAP_IDS.has(mapId);
     const team = OBJECTIVE_CLS.has(r.cls) ? (/transformer|_blue\.i3obj$/i.test(ent.path) ? 'blue' : /helicopter_uh60|_red\.i3obj$/i.test(ent.path) ? 'red' : null)
       : defence ? (/normal_tank\.i3obj$/i.test(ent.path) ? 'red' : /armerd_tank\.i3obj$/i.test(ent.path) ? 'blue' : null) : null;
@@ -863,26 +852,6 @@ function exportMapProps(pack, dir, mapId, IX, texFor, defs, serverMaps, log) {
     // equals the i3s rest matrices (Root, Bone01-03, Model_ProF/B, WeaponPointDummy, Model_UH60, checked 2026-10-13): nothing to add.
     props.push(prop);
   }
-  // server objects (MapStructure.xml, by MapId): index them onto the i3Object instances only when the counts match
-  // The server list = the i3Object instances with >= 2 states (intact + broken), in GINS order: NStation 5/5,
-  // Luxville 28/28 (its 42 Glass_Building_02_Exp_01 have one state, the broken glass, and are not listed).
-  // Objectives (props.objective) are matched by their server Animation (blue 257, red 256) and left out of the order match.
-  const server = mapId != null ? serverMaps.get(mapId) : undefined;
-  const objectives = props.filter((p) => p.objective);
-  const defence = mapId != null && DEFENCE_MAP_IDS.has(mapId);
-  const objectiveAnim = (p) => (p.objective === 'blue' ? 257 : 256) + (defence ? 2 : 0);
-  const serverObjectives = (server ?? []).filter((o) => OBJECTIVE_ANIMS.has(o.animation));
-  const serverRest = (server ?? []).filter((o) => !OBJECTIVE_ANIMS.has(o.animation));
-  for (const p of objectives) {
-    const s = serverObjectives.find((o) => o.animation === objectiveAnim(p));
-    if (s) p.net = { index: s.id, needSync: s.needSync, animation: s.animation, life: s.life };
-  }
-  // multi-state props first (NStation, Luxville); when the server list has every non-objective prop (Breakdown: 2..21 = 20 props) use all of them
-  const nonObjective = props.filter((p) => !p.objective);
-  const multiState = nonObjective.filter((p) => defs.get(p.object).stateCount > 1);
-  const netProps = server && serverRest.length !== multiState.length && serverRest.length === nonObjective.length ? nonObjective : multiState;
-  const netMatch = !!server && serverRest.length === netProps.length;
-  if (netMatch) netProps.forEach((p, i) => { const s = serverRest[i]; p.net = { index: s.id, needSync: s.needSync, animation: s.animation, life: s.life }; });
   const used = [...new Set(props.map((p) => p.object))].map((id) => defs.get(id));
   const out = {
     source: `${pack}_Scene.i3Pack GINS v${ver}`,
@@ -892,12 +861,9 @@ function exportMapProps(pack, dir, mapId, IX, texFor, defs, serverMaps, log) {
     unresolved,
     ladders: { note: 'CLadderTrigger boxes (GINS class 0xdedddfeb): pos = box centre, size = full extents (checked against the collision floors of MarineWave Ladder01-03 and FatalZone Box16/17), quat = its rotation; up = the box +Y in the world, the climb axis [INFERIDO: CLadderTrigger 0x98a8e0 tests the climber against planes of the trigger (0x98b5a0 at +0x14..+0x74), their build is not decoded]', list: ladders },
     volumes: { count: volumes.length, note: 'GINS box volumes (class 0x4cc77521: map sectors / trigger areas), no visual, not collision', list: volumes },
-    server: server
-      ? { mapId, source: 'server MapStructure.xml', objects: server, matchedByOrder: netMatch, rule: 'i3Object instances with stateCount >= 2, GINS order', ...(netMatch ? {} : { note: `server lists ${server.length} objects, GINS has ${netProps.length} multi-state i3Object instances: not mapped` }) }
-      : { mapId, note: 'no MapStructure entry' },
   };
   fs.writeFileSync(path.join(MAPS, dir, 'props.json'), JSON.stringify(out, null, 1));
-  return { dir, ver, ladders: ladders.length, props: props.length, netProps: netProps.length, objects: used.length, unresolved: unresolved.length, volumes: volumes.length, server: server?.length ?? null, netMatch, errors };
+  return { dir, ver, ladders: ladders.length, props: props.length, objects: used.length, unresolved: unresolved.length, volumes: volumes.length, errors };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -934,7 +900,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`sounds: ${n} defs patched`);
     process.exit(0);
   }
-  const serverMaps = readMapStructure();
   const defs = new Map();
   fs.mkdirSync(OBJ_OUT, { recursive: true });
   const idxFile = path.join(OBJ_OUT, 'index.json');
@@ -945,7 +910,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`${m.pack} -> maps/${m.id}/props.json`);
     try {
       const { IX, texFor } = ixFor(packDir);
-      const r = exportMapProps(m.pack, m.id, m.mapId, IX, texFor, defs, serverMaps, console.log);
+      const r = exportMapProps(m.pack, m.id, m.mapId, IX, texFor, defs, console.log);
       report.push(r);
       console.log(`  ${JSON.stringify(r)}`);
     } catch (e) { report.push({ dir: m.id, error: e.message }); console.log(`  ERROR ${e.stack}`); }
