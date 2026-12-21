@@ -18,7 +18,7 @@
 // totalTexCnt). NOT the 2017 minfo (no RealMapScale / RealBakedSize): the world -> minimap transform must come from the
 // Cross exe (CBattleHUD_MiniMap, RE group), not from a value in this file. Airport and Kickpoint have 0 files in the
 // Cross packs: reported as missing.
-import { assetPath, clientPath, rel } from '../lib/paths.mjs';
+import { BASE, assetPath, clientPath, rel } from '../lib/paths.mjs';
 import { pef as pefTable } from '../lib/pef.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -81,12 +81,14 @@ function parseIni(txt) {
   return o;
 }
 
-fs.mkdirSync(path.join(OUT, 'hud'), { recursive: true });
-fs.mkdirSync(path.join(OUT, 'kill'), { recursive: true });
+// A mod keeps the base's HUD (sheets and kill feed are UI, laid out for the Cross exe); only the maps' minimaps and radar are content.
+const HUD = !BASE;
+if (HUD) for (const sub of ['hud', 'kill']) fs.mkdirSync(path.join(OUT, sub), { recursive: true });
+else console.log('hud: mod run, the base HUD sheets and kill icons kept');
 fs.mkdirSync(path.join(OUT, 'minimap'), { recursive: true });
 
 // ---- HUD sheets
-for (const [pack, re] of SHEET_PACKS) {
+for (const [pack, re] of HUD ? SHEET_PACKS : []) {
   const file = path.join(PACK, `${pack}.i3Pack`);
   // the sheets, minimaps and radar are separate outputs: a client without one sheet pack (V3.24: UI_Hud) keeps the rest
   if (!fs.existsSync(file)) { console.log(`hud: client has no ${pack}.i3Pack, its sheets skipped`); continue; }
@@ -106,7 +108,7 @@ for (const [pack, re] of SHEET_PACKS) {
 
 // ---- kill feed weapon icons (CHud 0x7b0ac0 of the Cross exe: same page/cell rule as the 2017 client, checked in
 // tools/ui-export/hud-2017.mjs). Pages only; the cell map (ord -> page, cell) is the Cross Weapon.pef _UIShapeIndex.
-{
+if (HUD) {
   const file = path.join(PACK, 'UI_WeaponShape.i3Pack');
   const pages = [];
   for (const f of unpackTo(file).filter((p) => /^weapon_kill\d+\.i3i$/i.test(p.name))) {

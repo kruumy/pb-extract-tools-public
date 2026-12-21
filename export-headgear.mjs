@@ -259,7 +259,7 @@ function buildEntries(plan) {
 
 // ---- V3.24 layout: Equipment.pef Head / Facegear / Beret items ----------------------------------------------------------
 // Each item is one model for every body. Its name per team = V2_Info (else V1_Info) ResName_Blue / _Red, else ResPostName, as
-// export-avatar.mjs. Common._Transform[_Blue|_Red][<body>] = [x, y, z, scale] places it on the body's Bone_HeadGearAttach
+// export-avatar.mjs. Common._Transform[_Blue|_Red][<body>] = [x, y, z, scale] places it on the body's Bone_HeadGearAttach, z flipped (attachFrame)
 // (Bone_FaceGearAttach has the same place; the whole-body packs lack both, their HelmetPointDummy sits there); body = Character.pef ResPostName (M_M_AcidPol). The model: <name>.i3Pack's own scene, else the shared model
 // of its kind (SHARED) under the item's own maps, which are in <name>.i3Pack or in a variation pack (*_Vari*).
 // A chara wears its PartsList head and face items by default. A Skin whose Common._Equipment.Headgear is 0 wears none.
@@ -274,6 +274,10 @@ const SHARED = [
   [/^O_H_Hide_/, 'O_H_Hide_Ori'], [/^O_H_ViperRed_/, 'O_H_ViperRed_Ori'],
 ];
 const MAP_KIND = /_(diff|norm|spec|ref|emissive)$/;
+/** _Transform [x, y, z, scale] -> the attach bone's own frame (Z up there), where the web client sets it. [INFERIDO] the table's z
+ * points down: read as written, the smaller female heads (scale 0.92, z -0.014) and tiger / skull hats (z -0.03) sank into the
+ * head, the scalp poking through on 37% of rays (hide) against 9% with z flipped, which matches how the Cross hats sit. */
+const attachFrame = ([x, y, z, s]) => [x, y, -z, s];
 const avatarPacks = new Map();
 /** <name>.i3Pack: { P: loadPack result or null without a scene, tex }, null = no such pack */
 function avatarPack(name) {
@@ -350,7 +354,7 @@ function exportAvatarHeadgear(e17, chars) {
         file = r.file;
         sources.add(r.source);
       }
-      for (const [body, at] of Object.entries(v.Common?.[`_Transform_${team}`] ?? v.Common?._Transform ?? v._Transform ?? {})) fits[`${team.toLowerCase()}:${body}`] = { file, at };
+      for (const [body, at] of Object.entries(v.Common?.[`_Transform_${team}`] ?? v.Common?._Transform ?? v._Transform ?? {})) fits[`${team.toLowerCase()}:${body}`] = { file, at: attachFrame(at) };
     }
     if (!Object.keys(fits).length) continue;
     entries[key] = { cat, pef: k, replacesHelmet: slot !== 'face', files: {}, fits, source: [...sources].join(' + ') };

@@ -241,7 +241,8 @@ function weaponTextureIndex(log) {
   const files = CLIENTS.flatMap((c) => (fs.existsSync(c.pack) ? fs.readdirSync(c.pack) : []).filter((f) => /^Weapon_.*.i3Pack$/i.test(f)).map((f) => path.join(c.pack, f)));
   // the index stores absolute pack paths: key the cache on them (a moved client gets a new index), and on size + mtime (a repaired pack)
   const stamp = files.map((f) => { const { size, mtimeMs } = fs.statSync(f); return `${f} ${size} ${mtimeMs}`; }).join('\n');
-  const cache = path.join(os.tmpdir(), `pb-weapon-tex-index-${createHash('md5').update(stamp).digest('hex').slice(0, 12)}.json`);
+  // v2: packTextures stems include file-table names; bump on any change to what packTextures puts in stems
+  const cache = path.join(os.tmpdir(), `pb-weapon-tex-index-v2-${createHash('md5').update(stamp).digest('hex').slice(0, 12)}.json`);
   try { return new Map(Object.entries(JSON.parse(fs.readFileSync(cache, 'utf8')))); } catch { /* build */ }
   log(`indexing textures of ${files.length} weapon packs ...`);
   const idx = {};

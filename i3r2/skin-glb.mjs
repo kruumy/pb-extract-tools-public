@@ -2,6 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { parsePack, decodeContent } from '../i3pack/unpack.mjs';
 
 // ---- I3IB textures ------------------------------------------------------------------------
 export function readI3IB(d, o, end = d.length) {
@@ -105,7 +106,29 @@ export function textureLibrary(buffers) {
       if (!byStem.has(stem(t.srcPath))) byStem.set(stem(t.srcPath), e);
     });
   }
-  return { get: (p) => byPath.get(normPath(p)) || byStem.get(stem(p)) || null, size: byPath.size };
+  return { get: (p) => byPath.get(normPath(p)) || byStem.get(stem(p)) || null, path: (p) => byPath.get(normPath(p)) || null, size: byPath.size };
+}
+
+// The .i3i entries of a pack's file table, under the name the engine loads them by (the embedded path only names the artist's
+// source file): [{ ...I3IB, srcPath: '<node path>/<name>', name, buf, offset, enc }] in table order. OLD (2017) nodes carry no
+// offsets and are left out. An entry that fails to decode is skipped with a log line; a buffer without a file table gives [].
+export function tableI3IBs(d, source) {
+  let nodes;
+  try { nodes = parsePack(d).nodes; } catch { return []; }
+  const out = [];
+  for (const n of nodes) {
+    if (n.pfnVer === 'OLD') continue;
+    for (const e of n.files) {
+      if (!/\.i3i$/i.test(e.name) || e.offset + e.size > d.length) continue;
+      const srcPath = n.path ? `${n.path}/${e.name}` : e.name, enc = !!(e.attr & 0x08000000);
+      try {
+        const buf = enc ? decodeContent(Buffer.from(d.subarray(e.offset, e.offset + e.size)), e.attr) : d;
+        const t = buf && (enc ? readI3IB(buf, 0, buf.length) : readI3IB(d, e.offset, e.offset + e.size));
+        if (t) out.push({ ...t, srcPath, name: e.name, buf, offset: e.offset, enc });
+      } catch (err) { console.log(`${source}: ${srcPath} skipped (${err.message})`); }
+    }
+  }
+  return out;
 }
 
 // ---- GLB builder --------------------------------------------------------------------------

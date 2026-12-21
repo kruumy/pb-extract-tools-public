@@ -34,7 +34,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { collectMeshes, meshIndices } from './i3r2/scene.mjs';
-import { readI3IB, decodeI3IB } from './i3r2/skin-glb.mjs';
+import { readI3IB, decodeI3IB, normPath, stem, tableI3IBs } from './i3r2/skin-glb.mjs';
 import { encodePNG } from './lib/png.mjs';
 
 
@@ -94,16 +94,20 @@ export function ddsOf(d, t, hasAlpha) {
 }
 
 // ---- texture library ------------------------------------------------------------------------
-const normPath = (p) => p.replace(/\\/g, '/').toLowerCase();
-const stem = (p) => path.posix.basename(normPath(p)).replace(/\.[^.]*$/, '');
-
-// Every I3IB in a buffer (payload ends at the next I3IB / EOF).
+// Every I3IB in a pack, in physical order (buildResolver places nameless ones between their neighbours). File-table entries
+// carry the name the engine loads (V3.24 BurningHall_Textures: base_1B.i3i holds "FloorCarpet_Blue.i3i"); the scan only adds
+// I3IBs no table covers (embedded textures, packs without a usable table).
 function scanI3IB(d, source) {
+  const out = tableI3IBs(d, source).map((t) => ({ ...t, source: t.enc ? `${source}:${t.srcPath}` : source }));
+  const tabled = new Set(out.filter((t) => !t.enc).map((t) => t.offset));
   const hits = [];
   for (let p = d.indexOf('I3IB'); p >= 0; p = d.indexOf('I3IB', p + 4)) hits.push(p);
-  const out = [];
-  hits.forEach((p, i) => { const t = readI3IB(d, p, hits[i + 1] ?? d.length); if (t) out.push({ ...t, buf: d, source }); });
-  return out;
+  hits.forEach((p, i) => {
+    if (tabled.has(p)) return;
+    const t = readI3IB(d, p, hits[i + 1] ?? d.length);
+    if (t) out.push({ ...t, buf: d, offset: p, source });
+  });
+  return out.sort((x, y) => x.offset - y.offset);
 }
 
 // Match external .i3i references to I3IBs: by embedded path, then stem; nameless I3IBs

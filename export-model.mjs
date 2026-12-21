@@ -27,9 +27,9 @@ import { createHash } from 'node:crypto';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
 import { mul } from './i3r2/scene.mjs';
 import { IDENTITY, invert, decompose, xformPoint, xformDir, readBody, readSkeleton, collectBodyMeshes, plainIndices, scanConvexHulls } from './i3r2/skin.mjs';
-import { GLB, checkGLB, textureLibrary, readI3IB, decodeI3IB, stem } from './i3r2/skin-glb.mjs';
+import { GLB, checkGLB, textureLibrary, readI3IB, decodeI3IB, normPath, stem, tableI3IBs } from './i3r2/skin-glb.mjs';
 import { encodePNG, PNG_LEVEL } from './lib/png.mjs';
-import { parsePack, decodeContent } from './i3pack/unpack.mjs';
+import { parsePack } from './i3pack/unpack.mjs';
 import { charaClips, addClips } from './export-anim.mjs';
 import { ddsOf, hasAlphaFast } from './export-visual.mjs';
 
@@ -93,11 +93,12 @@ export function loadPack(packName, { packDir = PACKS, texFallback = [], maxTex =
 }
 
 const FALLBACK_CACHE = new Map();
-// Textures of a pack: I3IB blobs by their embedded source path, plus the pack's file table names (the 2017 client and
-// texture-only packs store I3IB without a path; the name then only lives in the i3PackNode entry).
+// Textures of a pack. The file table names each .i3i as the engine loads it, so it wins; the embedded source path is the
+// artist's file and can name another slot (Cross Weapon_AUG_A3_Toy: two blobs embed AUG_A3_Toy_Diff.TGA). Lookup: table path,
+// embedded path, table stem, embedded stem, then the 2017 positional names, last since positional pairing can drift (carveNamed).
 export function packTextures(d, source) {
   const lib = textureLibrary([[d, source]]);
-  const named = new Map();
+  const table = new Map(), named = new Map(); // table: normPath and stem -> entry; named: OLD positional, stem -> entry
   try {
     for (const n of parsePack(d).nodes) {
       if (n.pfnVer === 'OLD') {
@@ -112,22 +113,20 @@ export function packTextures(d, source) {
           const t = readI3IB(d, hits[i], hits[i + 1] ?? n.dataEnd);
           if (t && t.kind !== 'unsupported') named.set(stem(nm), { ...t, srcPath: nm, buf: d, source });
         });
-        continue;
-      }
-      for (const e of n.files) {
-        if (!/.i3i$/i.test(e.name) || e.offset + e.size > d.length || named.has(stem(e.name))) continue;
-        let buf = d.subarray(e.offset, e.offset + e.size);
-        if (e.attr & 0x08000000) buf = decodeContent(Buffer.from(buf), e.attr);
-        const t = buf && readI3IB(buf, 0, buf.length);
-        // the file-table name, not the embedded one: tools stamp one name into several maps (V3.24 T77: Diff and Ref both
-        // " I3I x DDS Converter - By Skript47 ...") and the output file is named after srcPath, so one map overwrote the other
-        if (t && t.kind !== 'unsupported') named.set(stem(e.name), { ...t, srcPath: e.name, buf, source });
       }
     }
   } catch { /* not an i3Pack file table */ }
-  const stems = new Set(named.keys());
+  // the file-table name, not the embedded one: tools stamp one name into several maps (V3.24 T77: Diff and Ref both
+  // " I3I x DDS Converter - By Skript47 ...") and the output file is named after srcPath, so one map overwrote the other
+  for (const t of tableI3IBs(d, source)) {
+    if (t.kind === 'unsupported') continue;
+    const ent = { ...t, srcPath: t.name, source };
+    for (const k of [normPath(t.srcPath), stem(t.name)]) if (!table.has(k)) table.set(k, ent);
+  }
+  const stems = new Set([...named.keys(), ...[...table.values()].map((e) => stem(e.srcPath))]);
   for (let q = d.indexOf('I3IB'); q >= 0; q = d.indexOf('I3IB', q + 4)) { const t = readI3IB(d, q); if (t?.srcPath) stems.add(stem(t.srcPath)); }
-  return { get: (p) => lib.get(p) || named.get(stem(p)) || null, size: lib.size + named.size, stems };
+  const get = (p) => table.get(normPath(p)) || lib.path(p) || table.get(stem(p)) || lib.get(p) || named.get(stem(p)) || null;
+  return { get, size: lib.size + new Set(table.values()).size + named.size, stems };
 }
 
 // Box-downscale RGBA by 2 until both sides <= max (keeps power-of-two maps power-of-two).
