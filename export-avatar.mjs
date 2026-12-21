@@ -11,6 +11,7 @@
 //   face: the Character's ResPostName pack, scene <ResPostName>_X|Y|Z_LOD1 by HeadType (Skin HeadType, else the Head
 //     item's HeadType_Red / _Blue; CUT) [INFERIDO]. Teamband meshes are left out (TEAMBAND)
 //   Head, Face(gear) and Beret are not merged: export-headgear.mjs writes them, the web client hangs them on the Head bone.
+//     A worn one picks the face cut under it (its HeadType), so every face is also written alone in each cut (exportHeads).
 //   Belt, Holster: rigid packs whose root dummy (BeltDummy ...) sits on the body's
 //     Bone_<Belt|Holster>Attach bone; Holster Common._Transform[_Red|_Blue][<face>] = [x, y, z, scale]
 //     on that bone [INFERIDO: layout read as translation + uniform scale]. A Skin's Common._Equipment slot 0 hides that piece
@@ -213,12 +214,36 @@ function packDummies(P) {
   return P.body.children.flatMap((c) => collectBodyMeshes(P.d, P.scene, c).dummies).filter((d) => sk.bones[d.bone]).map((d) => ({ name: d.name, bone: sk.bones[d.bone].name, local: d.local }));
 }
 
+/** equip/heads/<face>_<cut>.glb: the face of every PartsList character in each cut, skinned on the family skeleton, for the web
+ * client to put in place of the character's own when a head item asks for another cut. export-headgear.mjs lists them. */
+function exportHeads(C) {
+  const outDir = assetPath('equip', 'heads');
+  const faces = Object.entries(C).filter(([cname, c]) => c?.PartsList && c.ITEMID && (!ONLY || ONLY.test(cname))).map(([, c]) => c.ResPostName);
+  for (const face of new Set(faces)) {
+    for (const cut of CUT.filter(Boolean)) {
+      const P = piece(src.dir, face, `${face}_${cut}_LOD1`), id = `${face}_${cut}`.toLowerCase();
+      if (!P) { console.log(`head ${id}: no scene`); continue; }
+      fs.mkdirSync(outDir, { recursive: true });
+      try {
+        const { check, missing } = writeMerged(id, { skinned: [{ P }] }, lodOf(familyPack(familyOfFace(face))).sk, { outDir, glbName: `${id}.glb` });
+        console.log(`head ${id}: ${check.tris} tris${missing.length ? `, missing tex ${missing}` : ''}`);
+      } catch (e) {
+        fs.rmSync(path.join(outDir, `${id}.glb`), { force: true }); // export-headgear.mjs lists every file there
+        console.log(`head ${id}: FAILED ${e.message}`);
+      }
+    }
+  }
+}
+
 // ---- characters ----------------------------------------------------------------------------------------------------
 const index = json(INDEX);
 // whole-body characters (export-batch) win; this tool's own entries are rebuilt
 const owned = new Set(index.chars.filter((e) => !e.assembled).flatMap((e) => e.itemIds ?? [e.itemId]).filter(Boolean));
 const famEntry = Object.fromEntries(['swat_female', 'swat_male'].map((id) => [id, index.chars.find((e) => e.id === id)]));
 const famPack = {};
+// the pack batch took the family from: the --fallback client's when this client only has a stub
+const familyPack = (family) => famPack[family] ??= loadPack(famEntry[family].pack.replace(/\.i3Pack$/i, ''), { packDir: path.dirname(sourcePath(famEntry[family].source) ?? fail(`no client folder for ${famEntry[family].source}`)) });
+const familyOfFace = (face) => (/^F_/.test(face) ? 'swat_female' : 'swat_male');
 const entries = [], skipped = [];
 const src = { key: path.basename(CLIENT), dir: clientPath('Pack') };
 const cf = pefTables().get('Character'), ef = pefTables().get('Equipment');
@@ -232,7 +257,7 @@ if (cf && ef) {
     const part = (field) => equip.get(c.PartsList[field]);
     const info = (p) => p.v.V2_Info ?? p.v.V1_Info ?? {};
     const res = (p) => info(p)[`ResName_${T}`] ?? info(p).ResPostName ?? null;
-    const face = c.ResPostName, family = /^F_/.test(face) ? 'swat_female' : 'swat_male';
+    const face = c.ResPostName, family = familyOfFace(face);
     const skin = part('ResDftPartSkin');
     const head = part('ResDftPartHead');
     const cut = CUT[(skin ? skin.v.HeadType : head?.v[`HeadType_${T}`] ?? head?.v.HeadType) ?? 0];
@@ -247,8 +272,7 @@ if (cf && ef) {
     const lost = sk3.filter((x) => !x.P).map((x) => `${x.pack}:${x.s}`);
     if (lost.length || !sk3.length) { skipped.push({ name: cname, why: `missing ${lost.join(', ')}` }); console.log(`avatar ${cname}: SKIP missing ${lost.join(', ')}`); continue; }
     if (DRY) { console.log(`avatar ${cname} (${src.key}) item=${c.ITEMID} ${team} face=${face}/${cut} pieces=${want.map((w) => w[0]).join('+')} rigid=${rigidWant.map(([p]) => res(p)).join('+')}`); continue; }
-    // the pack batch took the family from: the --fallback client's when this client only has a stub
-    famPack[family] ??= loadPack(famEntry[family].pack.replace(/\.i3Pack$/i, ''), { packDir: path.dirname(sourcePath(famEntry[family].source) ?? fail(`no client folder for ${famEntry[family].source}`)) });
+    const base = familyPack(family);
     const rigid = [];
     for (const [p] of rigidWant) {
       const P = piece(src.dir, res(p), null);
@@ -260,15 +284,15 @@ if (cf && ef) {
     }
     const outDir = path.join(OUT, id);
     fs.mkdirSync(outDir, { recursive: true });
-    const dummies = [...sk3.flatMap((x) => packDummies(x.P)), ...packDummies(famPack[family])];
+    const dummies = [...sk3.flatMap((x) => packDummies(x.P)), ...packDummies(base)];
     try {
-      const fam = lodOf(famPack[family]).sk;
+      const fam = lodOf(base).sk;
       const main = writeMerged(id, { skinned: sk3.map((x) => ({ P: x.P })), rigid, dummies }, fam, { outDir, glbName: 'model.glb' });
       const armsP = want.filter((w) => w[2]).map(([pack, , s]) => piece(src.dir, pack, s)).filter(Boolean);
       // 1PV arms on the family's arms skeleton (its 1PV LOD, export-model.mjs exportChara): the 1PV clips leave some bones
       // unkeyed, and those keep the rest pose of the skeleton the arms are built on. The same attach dummies, by bone name
       // (the 1PV weapon hangs on WeaponPointDummyRight, as in export-model.mjs exportChara)
-      const arms = armsP.length ? writeMerged(id, { skinned: armsP.map((P) => ({ P })), dummies }, armsSkeleton(famPack[family]), { outDir, glbName: 'arms_1pv.glb' }) : null;
+      const arms = armsP.length ? writeMerged(id, { skinned: armsP.map((P) => ({ P })), dummies }, armsSkeleton(base), { outDir, glbName: 'arms_1pv.glb' }) : null;
       const fe = famEntry[family];
       entries.push({ name: id, source: `${src.key}: ${want.map((w) => w[0]).join(' + ')}`, team, id, client: src.key, sourceVersion: src.key, assembled: true,
         itemId: c.ITEMID, itemName: cname, hp: c.HP ?? null, itemIds: [c.ITEMID], family: fe.family, clipsFrom: fe.id,
@@ -288,4 +312,5 @@ if (!DRY && entries.length) {
   index.generated = new Date().toISOString();
   fs.writeFileSync(INDEX, JSON.stringify(index, null, 1));
 }
+if (cf && ef && !DRY) exportHeads(cf.Character ?? {});
 console.log(`avatars: ${entries.length} exported, ${skipped.length} skipped -> ${rel(INDEX)}`);

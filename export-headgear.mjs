@@ -259,9 +259,11 @@ function buildEntries(plan) {
 
 // ---- V3.24 layout: Equipment.pef Head / Facegear / Beret items ----------------------------------------------------------
 // Each item is one model for every body. Its name per team = V2_Info (else V1_Info) ResName_Blue / _Red, else ResPostName, as
-// export-avatar.mjs. Common._Transform[_Blue|_Red][<body>] = [x, y, z, scale] places it on the body's Bone_HeadGearAttach, z flipped (attachFrame)
+// export-avatar.mjs. Common._Transform[_Blue|_Red][<body>] = [x, y, z, scale] places it on the body's Bone_HeadGearAttach (Z up there)
 // (Bone_FaceGearAttach has the same place; the whole-body packs lack both, their HelmetPointDummy sits there); body = Character.pef ResPostName (M_M_AcidPol). The model: <name>.i3Pack's own scene, else the shared model
 // of its kind (SHARED) under the item's own maps, which are in <name>.i3Pack or in a variation pack (*_Vari*).
+// HeadType (_Blue / _Red) is the face cut worn under an item: 0 full hair, 1 trimmed, 2 cropped, 3 no head [INFERIDO: export-avatar.mjs CUT].
+// Without it hair and scalp poke through at the table's offsets. export-avatar.mjs writes the cuts (equip/heads).
 // A chara wears its PartsList head and face items by default. A Skin whose Common._Equipment.Headgear is 0 wears none.
 // Under --mod, a chara whose model is the base's (pruned from the mod) keeps the base's default items: the PartsList items fit
 // the part-built body of that name, and clip through the base's whole-body head (D-Fox's hair through O_H_DFox_Ori).
@@ -274,10 +276,20 @@ const SHARED = [
   [/^O_H_Hide_/, 'O_H_Hide_Ori'], [/^O_H_ViperRed_/, 'O_H_ViperRed_Ori'],
 ];
 const MAP_KIND = /_(diff|norm|spec|ref|emissive)$/;
-/** _Transform [x, y, z, scale] -> the attach bone's own frame (Z up there), where the web client sets it. [INFERIDO] the table's z
- * points down: read as written, the smaller female heads (scale 0.92, z -0.014) and tiger / skull hats (z -0.03) sank into the
- * head, the scalp poking through on 37% of rays (hide) against 9% with z flipped, which matches how the Cross hats sit. */
-const attachFrame = ([x, y, z, s]) => [x, y, -z, s];
+/** HeadType per team, null when the item has none */
+const headType = (v) => {
+  const [blue, red] = ['Blue', 'Red'].map((t) => v[`HeadType_${t}`] ?? v.HeadType);
+  return blue === undefined && red === undefined ? null : { blue: blue ?? 0, red: red ?? 0 };
+};
+/** equip/heads/<face>_<cut>.glb (export-avatar.mjs): { <face>: { X | Y | Z: file } } */
+function headFiles() {
+  const dir = path.join(OUT, 'heads'), out = {};
+  for (const f of fs.readdirSync(dir).sort()) {
+    const m = /^(.+)_([xyz])\.glb$/.exec(f);
+    if (m) (out[m[1]] ??= {})[m[2].toUpperCase()] = `heads/${f}`;
+  }
+  return out;
+}
 const avatarPacks = new Map();
 /** <name>.i3Pack: { P: loadPack result or null without a scene, tex }, null = no such pack */
 function avatarPack(name) {
@@ -354,10 +366,10 @@ function exportAvatarHeadgear(e17, chars) {
         file = r.file;
         sources.add(r.source);
       }
-      for (const [body, at] of Object.entries(v.Common?.[`_Transform_${team}`] ?? v.Common?._Transform ?? v._Transform ?? {})) fits[`${team.toLowerCase()}:${body}`] = { file, at: attachFrame(at) };
+      for (const [body, at] of Object.entries(v.Common?.[`_Transform_${team}`] ?? v.Common?._Transform ?? v._Transform ?? {})) fits[`${team.toLowerCase()}:${body}`] = { file, at };
     }
     if (!Object.keys(fits).length) continue;
-    entries[key] = { cat, pef: k, replacesHelmet: slot !== 'face', files: {}, fits, source: [...sources].join(' + ') };
+    entries[key] = { cat, pef: k, replacesHelmet: slot !== 'face', ...(headType(v) && { headType: headType(v) }), ...(v.FacegearShow === 0 && { coversFace: true }), files: {}, fits, source: [...sources].join(' + ') };
     if (v.ITEMID) { items[v.ITEMID] = { key, slot, name: k }; keyOfItem.set(v.ITEMID, key); }
   }
   const byItem = new Map(Object.values(pef('Character').Character).filter((v) => v?.ITEMID).map((v) => [v.ITEMID, v]));
@@ -367,10 +379,12 @@ function exportAvatarHeadgear(e17, chars) {
     const def = [c.itemId, ...(c.itemIds ?? [])].map((id) => byItem.get(id)).find(Boolean);
     if (!def || skins.get(def.PartsList?.ResDftPartSkin)?.Common?._Equipment?.Headgear === 0) continue;
     const worn = (part) => keyOfItem.get(def.PartsList?.[part]) ?? null;
-    charas[c.id] = { family: familyOf(c).family, fit: `${c.team}:${def.ResPostName}`, ...(!baseModel(c.id) && { helmet: worn('ResDftPartHead'), mask: worn('ResDftPartFace') }) };
+    charas[c.id] = { family: familyOf(c).family, fit: `${c.team}:${def.ResPostName}`, face: def.ResPostName.toLowerCase(),
+      // cut = the face cut in its model (null: the suit brings its own head), absent = a whole-body model
+      ...(c.assembled && { cut: c.parts.face?.slice(-1) ?? null }), ...(!baseModel(c.id) && { helmet: worn('ResDftPartHead'), mask: worn('ResDftPartFace') }) };
   }
   fitOwnItems(charas, entries);
-  const index = { generated: new Date().toISOString(), note: `${NOTE} V3.24 layout: entries[key].fits["team:body"] = { file, at: [x, y, z, scale] } on the attach bone, for charas[id].fit; charas[id].helmet / mask = its own default items. Recolours use the shared model of their kind [INFERIDO].`, attach: 'Bone_HeadGearAttach', charas, entries, items };
+  const index = { generated: new Date().toISOString(), note: `${NOTE} V3.24 layout: entries[key].fits["team:body"] = { file, at: [x, y, z, scale] } on the attach bone, for charas[id].fit; charas[id].helmet / mask = its own default items. entries[key].headType[team] = the face cut under it (0-3 = X, Y, Z, none), heads[charas[id].face][cut] = its GLB, charas[id].cut the one in its model; coversFace = the item hides the face (FacegearShow 0). Recolours use the shared model of their kind [INFERIDO].`, attach: 'Bone_HeadGearAttach', heads: headFiles(), charas, entries, items };
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index));
   if (missing.length) console.log(`no model or maps in the client (some maps are Git LFS pointer files) for ${missing.length}: ${missing.join(', ')}`);
