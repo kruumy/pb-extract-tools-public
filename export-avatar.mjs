@@ -46,7 +46,7 @@ const ATTACH = [[/^Belt/i, 'Bone_BeltAttach'], [/^Holster/i, 'Bone_HolsterAttach
 const TEAMBAND = /(^|\/)Teamband/i;
 // Face cut (<face>_X|Y|Z_LOD1: X full hair, Y trimmed for a cap, Z cropped for a full helmet or hood) by the HeadType of the suit, else of
 // the Head item [INFERIDO from what each covers]: 0|1|2 = X|Y|Z (swimsuit and goggles 0, cap 1, ninja hood and Patrol helmet 2), 3 = the
-// suit has its own head (basketball: a second head z-fights the face) -> no face.
+// suit has its own head (basketball: a second head z-fights the face) -> no face. SantaGuard says 2 but brings P1000's head: bringsFace.
 const CUT = ['X', 'Y', 'Z', null];
 const SLOTS = [['ResDftPartBelt', 'Belt'], ['ResDftPartHolster', 'Holster']];
 
@@ -92,6 +92,32 @@ function holderTexture(dir, p) {
   return holderCache.get(f).get(p);
 }
 const lodOf = (P) => P.body.lods.map((l) => ({ l, sk: readSkeleton(P.d, P.scene, P.scene.byId.get(l.skeleton)) })).sort((a, b) => b.sk.bones.length - a.sk.bones.length)[0];
+
+// Does the suit's own mesh hold a face, whatever its HeadType says? = the share of the front of the character's face with a suit
+// vertex on it (3 mm). Against the Z cut, V3.24's suits with a female head score 0.42 and up (SantaGuard as P1000: 0.48 / 0.64);
+// of the suits worn over a face, the highest is Hitman-FR's mask, 0.07.
+const FACE_NEAR = 0.003, FACE_SHARE = 0.25;
+const suitFaces = new Map();
+function skinnedPoints(P) {
+  const { l } = lodOf(P), out = [];
+  for (const { va, bone } of collectBodyMeshes(P.d, P.scene, l.root).meshes) {
+    if (!va.joints || bone >= 0) continue;
+    for (let i = 0; i < va.pos.length; i += 3) out.push([va.pos[i], va.pos[i + 1], va.pos[i + 2]]);
+  }
+  return out;
+}
+function bringsFace(suitP, faceP) {
+  const key = `${suitP.source}|${faceP.source}`;
+  if (!suitFaces.has(key)) {
+    const cell = (p) => p.map((v) => Math.floor(v / FACE_NEAR)), grid = new Map(); // the suit's vertices by 3 mm cell
+    for (const p of skinnedPoints(suitP)) { const k = cell(p).join(); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(p); }
+    const step = [-1, 0, 1], around = step.flatMap((x) => step.flatMap((y) => step.map((z) => [x, y, z])));
+    const front = skinnedPoints(faceP).filter((p) => p[1] > 0.05); // i3 space: +y = forward
+    const near = front.filter((f) => { const c = cell(f); return around.some((d) => grid.get(c.map((v, i) => v + d[i]).join())?.some((s) => Math.hypot(s[0] - f[0], s[1] - f[1], s[2] - f[2]) < FACE_NEAR)); });
+    suitFaces.set(key, near.length / front.length > FACE_SHARE);
+  }
+  return suitFaces.get(key);
+}
 
 // ---- merged GLB ----------------------------------------------------------------------------------------------------
 // Bind pose of a piece bone (the piece skeletons are flat: every parent -1, so only their inverse binds place the bones).
@@ -260,10 +286,12 @@ if (cf && ef) {
     const face = c.ResPostName, family = familyOfFace(face);
     const skin = part('ResDftPartSkin');
     const head = part('ResDftPartHead');
-    const cut = CUT[(skin ? skin.v.HeadType : head?.v[`HeadType_${T}`] ?? head?.v.HeadType) ?? 0];
+    let cut = CUT[(skin ? skin.v.HeadType : head?.v[`HeadType_${T}`] ?? head?.v.HeadType) ?? 0];
     const want = []; // [pack, 3pv scene, arms scene | null]
     if (skin) want.push([res(skin), `${res(skin)}_LOD1`, `${res(skin)}_LOD0`]);
     else for (const [f, arms] of [['ResDftPartJacket', true], ['ResDftPartPoket', false], ['ResDftPartGlove', true]]) { const p = part(f); if (p) want.push([res(p), `${res(p)}_LOD1`, arms ? `${res(p)}_LOD0` : null]); }
+    const suitP = cut && skin && piece(src.dir, res(skin), `${res(skin)}_LOD1`), faceP = suitP && piece(src.dir, face, `${face}_Z_LOD1`); // Z whatever the cut worn: hair would thin the share
+    if (faceP && bringsFace(suitP, faceP)) cut = null;
     if (cut) want.push([face, `${face}_${cut}_LOD1`, null]);
     const hide = skin?.v.Common?._Equipment ?? {};
     const rigidWant = SLOTS.map(([f, slot]) => [part(f), slot]).filter(([p, slot]) => p && res(p) && !(skin && hide[slot] === 0));
