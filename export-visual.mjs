@@ -28,7 +28,7 @@
 //   format & 0xfff: 0x680 DXT1 (no alpha), 0x681 DXT1 (1-bit alpha), 0x602/0x603 DXT2/3,
 //   0x604/0x605 DXT4/5, otherwise uncompressed (bytes/pixel inferred from the payload size, BGR(A)).
 
-import { assetPath, clientPath } from './lib/paths.mjs';
+import { MISSING_INPUT, assetPath, clientPath, packFile } from './lib/paths.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -246,8 +246,7 @@ function attrObjTexture(buf, file, a) { // i3TextureBindAttr / i3LuxMapBindAttr 
 }
 
 export function exportVisual(mapName, { packDir = clientPath('Pack'), outRoot = assetPath('maps'), log = console.log, dirName, ddsOnly = false, sky = false } = {}) {
-  const packFile = path.join(packDir, `${mapName}.i3Pack`);
-  const d = fs.readFileSync(packFile);
+  const d = fs.readFileSync(packFile(packDir, `${mapName}.i3Pack`) ?? path.join(packDir, `${mapName}.i3Pack`)); // a missing pack fails on read
   const scenes = scanI3R2(d).filter((b) => b.objects.some((o) => o.cls === 'i3Geometry'))
     .sort((a, b) => b.objects.filter((o) => o.cls === 'i3Geometry').length - a.objects.filter((o) => o.cls === 'i3Geometry').length);
   if (!scenes.length) throw new Error(`${mapName}: no scene with i3Geometry`);
@@ -258,8 +257,8 @@ export function exportVisual(mapName, { packDir = clientPath('Pack'), outRoot = 
   // textures: embedded i3Texture objects hold an I3IB; external ones live in <Map>_Textures / <Map> packs
   const packTex = [];
   for (const extra of [`${mapName}_Textures.i3Pack`, `${mapName}.i3Pack`]) {
-    const f = path.join(packDir, extra);
-    if (fs.existsSync(f)) packTex.push(...scanI3IB(extra === `${mapName}.i3Pack` ? d : fs.readFileSync(f), extra));
+    const f = packFile(packDir, extra);
+    if (f) packTex.push(...scanI3IB(extra === `${mapName}.i3Pack` ? d : fs.readFileSync(f), extra));
   }
   const wanted = new Set();
   for (const m of meshes) for (const k of ['i3TextureBindAttr', 'i3LuxMapBindAttr']) {
@@ -274,6 +273,13 @@ export function exportVisual(mapName, { packDir = clientPath('Pack'), outRoot = 
     const i = readI3IB(d, t.off, t.off + t.size);
     return i ? { ...i, buf: d, source: 'embedded' } : null;
   };
+  // the client lacks the map's texture pack (V3.24 Xmas_Luxville, a leftover its Stage.pef doesn't list): nothing to show, so nothing is written
+  const scene = sky ? 'sky' : 'map', bases = meshes.map((m) => m.state.i3TextureBindAttr).filter((a) => attrObjTexture(d, file, a));
+  if (missing.length && bases.length && !bases.some((a) => texOf(a))) {
+    console.warn(`warning: ${mapName}: skipping ${scene}, missing textures (${missing.length} of ${wanted.size})`);
+    return { summary: null, outDir: null, skipped: true };
+  }
+  if (missing.length) console.warn(`warning: ${mapName}: ${scene} has ${missing.length} missing textures: ${missing.map(stem).join(', ')}`);
 
   const outDir = path.join(outRoot, dirName || mapName.toLowerCase(), sky ? 'sky' : '');
   const texDir = path.join(outDir, 'tex');
@@ -419,19 +425,27 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const sky = args.includes('--sky'); if (sky) args.splice(args.indexOf('--sky'), 1);
   if (!args.length) { console.error('usage: export-visual.mjs <Map> [...Map] [--pack-dir DIR] [--out DIR] [--name DIR_NAME] [--check-only] [--sky]'); process.exit(2); }
   if (dirName && args.length > 1) { console.error('--name needs exactly one <Map>'); process.exit(2); }
-  let bad = 0;
+  let bad = 0, skips = 0;
   for (const map of args) {
     const root = outRoot ? path.resolve(outRoot) : assetPath('maps');
     const dir = path.join(root, dirName || map.toLowerCase());
     try {
+      if (sky && checkOnly) {
+        const f = path.join(dir, 'sky', 'sky.glb'), c = fs.existsSync(f) ? checkGLB(f) : null;
+        console.log(c ? `${map}: sky meshes=${c.meshes} tris=${c.tris} images=${c.images} check=${c.ok ? 'OK' : c.errors.join('; ')}` : `${map}: no sky/sky.glb`);
+        if (c && !c.ok) bad++;
+        continue;
+      }
       if (sky) {
-        const { summary: s } = exportVisual(map, { ...(packDir && { packDir: path.resolve(packDir) }), outRoot: root, dirName, sky });
+        const { summary: s, skipped } = exportVisual(map, { ...(packDir && { packDir: path.resolve(packDir) }), outRoot: root, dirName, sky });
+        if (skipped) { skips++; continue; }
         console.log(s ? `${map}: sky meshes=${s.meshes} tris=${s.tris} textures=${s.textures} check=${s.check.ok ? 'OK' : s.check.errors.join('; ')}` : `${map}: no sky scene`);
         if (s && !s.check.ok) bad++;
         continue;
       }
       if (!checkOnly) {
         const { summary: s } = exportVisual(map, { ...(packDir && { packDir: path.resolve(packDir) }), outRoot: root, dirName });
+        if (!s) { skips++; continue; }
         console.log(`${map}: meshes=${s.meshes} prims=${s.primitives} tris=${s.tris} verts=${s.verts} materials=${s.materials} textures=${s.textures} lightmapped=${s.lightmapped} alpha=${JSON.stringify(s.alpha)} keyedSkipped=${s.skipped.keyedGeometries} missingTex=${s.skipped.missingTextures.length} guessed=${s.skipped.guessedTextureNames.join(',') || '-'}`);
       }
       const c = checkGLB(path.join(dir, 'visual.glb'));
@@ -451,5 +465,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       if (!c.ok) bad++;
     } catch (e) { bad++; console.error(`${map}: ERROR ${e.stack}`); }
   }
-  process.exitCode = bad ? 1 : 0;
+  process.exitCode = bad ? 1 : skips === args.length ? MISSING_INPUT : 0;
 }

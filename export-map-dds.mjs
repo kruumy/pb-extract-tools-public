@@ -23,14 +23,17 @@ const dirs = process.argv.length > 2 ? process.argv.slice(2)
 // No args: one child process per map (the work is CPU-bound JS), PB_JOBS at a time (default min(4, cores - 2)).
 if (!CHILD && process.argv.length <= 2) {
   const queue = [...dirs], par = Number(process.env.PB_JOBS) || Math.max(1, Math.min(4, os.cpus().length - 2));
-  let dds = 0, png = 0, bytes = 0, skipped = 0;
+  let dds = 0, png = 0, bytes = 0, skipped = 0, failed = 0;
   const run = () => new Promise((res) => {
     const d = queue.shift();
     if (!d) return res();
     const c = spawn(process.execPath, [fileURLToPath(import.meta.url), d], { env: { ...process.env, DDS_CHILD: '1' } });
-    let out = '';
+    let out = '', err = '';
     c.stdout.on('data', (b) => { out += b; });
-    c.on('close', () => {
+    c.stderr.on('data', (b) => { err += b; });
+    c.on('close', (code) => {
+      if (err) process.stderr.write(err);
+      if (code !== 0) failed++;
       const m = /dds=(\d+) pngOnly=(\d+) ([\d.]+) MB/.exec(out);
       if (m) { dds += +m[1]; png += +m[2]; bytes += +m[3]; } else skipped++;
       process.stdout.write(out.split('\n').filter((l) => !l.startsWith('total')).join('\n') + '\n');
@@ -38,8 +41,8 @@ if (!CHILD && process.argv.length <= 2) {
     });
   });
   await Promise.all(Array.from({ length: par }, run));
-  console.log(`total dds=${dds} pngOnly=${png} ${bytes.toFixed(0)} MB, skipped maps=${skipped}`);
-  process.exit(0);
+  console.log(`total dds=${dds} pngOnly=${png} ${bytes.toFixed(0)} MB, skipped maps=${skipped} failed=${failed}`);
+  process.exit(failed ? 1 : 0);
 }
 let totalDds = 0, totalPng = 0, totalBytes = 0, bad = 0;
 for (const dir of dirs) {
@@ -51,7 +54,8 @@ for (const dir of dirs) {
   for (const { dir: packDir } of PACKS) {
     if (!packFile(packDir, src)) continue;
     let r;
-    try { r = exportVisual(mapName, { packDir, outRoot: ROOT, dirName: dir, ddsOnly: true, log: () => {} }); } catch (e) { continue; }
+    try { r = exportVisual(mapName, { packDir, outRoot: ROOT, dirName: dir, ddsOnly: true, log: () => {} }); } catch (e) { console.error(`${dir}: ERROR ${e.message}`); process.exitCode = 1; continue; }
+    if (!r.summary) continue;
     const names = r.summary.names;
     const nTex = JSON.parse(fs.readFileSync(path.join(ROOT, dir, 'visual.json'), 'utf8')).textures;
     let ok = names.length > 0 && names.length === nTex && names.every((n) => fs.existsSync(path.join(texDir, n + '.png')));

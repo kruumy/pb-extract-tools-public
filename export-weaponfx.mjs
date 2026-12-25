@@ -37,7 +37,7 @@ import { encodePNG } from './lib/png.mjs';
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const PACK_DIR = opt('--pack-dir', clientPath('Pack'));
-const OUT = opt('--out', assetPath('weapons', 'fx'));
+const OUT = opt('--out') ?? assetPath('weapons', 'fx');
 const WEAPONS = assetPath('cross', 'weapons', 'weapons.json'); // export-weapons.mjs output (Cross pef)
 const MODELS = assetPath('weapons', 'models');
 

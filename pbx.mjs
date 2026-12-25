@@ -181,7 +181,7 @@ async function extract() {
   }
   console.log('\nstep                 seconds  result');
   for (const r of rows) console.log(`${r.step.padEnd(20)} ${String(r.seconds ?? '').padStart(7)}  ${r.result}`);
-  if (warnings.length) console.log(`\n${warnings.length} warnings (files taken from the fallback client):\n${warnings.join('\n')}`);
+  if (warnings.length) console.log(`\n${warnings.length} warnings:\n${warnings.join('\n')}`);
   console.log(`\npbx: done in ${Math.round((Date.now() - t0) / 1000)} s, ${failed.length} failed`);
   process.exit(failed.length ? 1 : 0);
 }

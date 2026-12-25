@@ -6,7 +6,8 @@
 // Maps run N at a time (--jobs N, else PB_JOBS, else min(4, cores)): one child process per map (--one <Map>), since
 // each map writes only its own folder. Output is the same for any N.
 //
-// A map is "playable" when both <Map>.i3Pack (render scene) and <Map>_Col.i3Pack exist.
+// A map is "playable" when both <Map>.i3Pack (render scene) and <Map>_Col.i3Pack exist and the client has its textures
+// (a map with none is skipped with a warning).
 // For each one: export-visual.mjs (visual.glb + tex/ + lightmaps) and export-collision.mjs
 // (collision.glb/json + GINS respawns with team) into out/maps/<dir>/, then the
 // same checks as `export-visual.mjs --check-only` (GLB validity, collision vs visual bounds,
@@ -22,7 +23,7 @@
 // (String.i3Pack -> Stage_Brazil.txt, IIA2-ciphered UTF-16LE: the key is recovered
 // from the zero high bytes of the ASCII text, see loadStageNames).
 
-import { CLIENT, assetPath, clientPath, packFile } from './lib/paths.mjs';
+import { CLIENT, MISSING_INPUT, assetPath, clientPath, packFile } from './lib/paths.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -104,17 +105,20 @@ const COLLISION = path.join(HERE, 'export-collision.mjs');
 
 function exportMap(m) {
   const dir = dirOf(m), PACK = PACK_DIR;
+  const drop = (p) => { if (fs.existsSync(p)) fs.rmSync(fs.realpathSync(p), { recursive: true }); }; // what an earlier run left
   const { summary: s } = exportVisual(m, { packDir: PACK, outRoot: MAPS, dirName: dir, log: () => {} });
-  exportVisual(m, { packDir: PACK, outRoot: MAPS, dirName: dir, log: () => {}, sky: true });
+  if (!s) { drop(path.join(MAPS, dir)); process.exitCode = MISSING_INPUT; return; } // no textures: exportVisual says so
+  const { summary: skyS } = exportVisual(m, { packDir: PACK, outRoot: MAPS, dirName: dir, log: () => {}, sky: true });
+  if (!skyS) drop(path.join(MAPS, dir, 'sky'));
   execFileSync(process.execPath, [COLLISION, m, '--pack-dir', PACK, '--out', MAPS, '--name', dir], { stdio: 'pipe' });
   console.log(`${m} -> ${dir}: tris=${s.tris} textures=${s.textures} lightmapped=${s.lightmapped} keyedSkipped=${s.skipped.keyedGeometries} missingTex=${s.skipped.missingTextures.length}`);
 }
 
-// One child process (--one <Map>) per map, `jobs` at a time. Resolves to the count of maps that failed. A child's output is
+// One child process (--one <Map>) per map, `jobs` at a time. Resolves to the failed and skipped counts. A child's output is
 // printed whole when it ends, so lines of different maps do not mix.
 function exportPool(maps, jobs) {
   return new Promise((resolve) => {
-    let next = 0, active = 0, bad = 0;
+    let next = 0, active = 0, bad = 0, skipped = 0;
     const pump = () => {
       while (active < jobs && next < maps.length) {
         const child = spawn(process.execPath, [SELF, '--one', maps[next++]], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -125,13 +129,13 @@ function exportPool(maps, jobs) {
         child.on('close', (code) => {
           process.stdout.write(out);
           if (err) process.stderr.write(err);
-          if (code !== 0) bad++;
+          if (code === MISSING_INPUT) skipped++; else if (code !== 0) bad++;
           active--;
           pump();
         });
         active++;
       }
-      if (active === 0 && next >= maps.length) resolve(bad);
+      if (active === 0 && next >= maps.length) resolve({ bad, skipped });
     };
     pump();
   });
@@ -189,7 +193,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const indexOnly = flag('--index-only');
   const oneMap = opt('--one'); // the child of exportPool: this map only, in this process
   if (oneMap) {
-    try { exportMap(oneMap); } catch (e) { console.error(`${oneMap}: ERROR ${e.message.split('\n')[0]}`); process.exitCode = 1; }
+    try { exportMap(oneMap); } catch (e) { console.error(`${oneMap}: ERROR ${e.stderr?.toString().trim() || e.message.split('\n')[0]}`); process.exitCode = 1; }
   } else {
     const jobs = Number(opt('--jobs') ?? process.env.PB_JOBS ?? DEFAULT_JOBS);
     if (!Number.isInteger(jobs) || jobs < 1) { console.error('maps: --jobs needs a whole number >= 1'); process.exit(2); }
@@ -201,11 +205,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 async function buildMaps(args, indexOnly, jobs) {
   const all = listMaps();
   const maps = args.length ? all.filter((m) => args.some((a) => a.toLowerCase() === m.toLowerCase())) : all;
-  let bad = 0;
+  let bad = 0, skipped = 0;
   if (!indexOnly) {
     const t0 = Date.now();
-    bad += await exportPool(maps, jobs);
-    console.log(`maps: ${maps.length} exported, ${jobs} at a time, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    ({ bad, skipped } = await exportPool(maps, jobs));
+    console.log(`maps: ${maps.length - bad - skipped} exported, ${skipped} skipped, ${bad} failed, ${jobs} at a time, ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
   const names = loadStageNames();
   const index = buildIndex(names);
@@ -217,5 +221,5 @@ async function buildMaps(args, indexOnly, jobs) {
   }
   const by = Object.entries(Object.groupBy(index, (e) => e.source)).map(([k, v]) => `${v.length} ${k}`).join(', ');
   console.log(`index.json: ${index.length} maps (${by}), ${bad} problem(s)`);
-  return bad ? 1 : 0;
+  return bad ? 1 : skipped && skipped === maps.length ? MISSING_INPUT : 0;
 }

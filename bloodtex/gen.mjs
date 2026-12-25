@@ -16,7 +16,7 @@ import { encodePNG } from '../lib/png.mjs';
 
 const args = process.argv.slice(2);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
-const OUT_DIR = resolve(process.cwd(), opt('--out', assetPath('weapons', 'fx', 'tex', 'hd')));
+const OUT_DIR = resolve(process.cwd(), opt('--out') ?? assetPath('weapons', 'fx', 'tex', 'hd'));
 const OUT = Number(opt('--size', 512));
 const SS = 2;
 const N = OUT * SS;
