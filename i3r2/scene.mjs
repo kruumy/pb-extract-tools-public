@@ -139,12 +139,30 @@ export function readAttr(buf, obj, file) {
     a.texture = tex && tex.ext ? tex.extPath : null;
     a.stage = buf.readUInt32LE(obj.off + 4);
   } else if (obj.cls === 'i3FaceCullModeAttr') a.mode = buf.readUInt32LE(obj.off);
-  else if (obj.cls === 'i3AlphaFuncAttr') { a.func = buf.readUInt32LE(obj.off); a.ref = buf[obj.off + 4]; }
+  else if (obj.cls === 'i3AlphaFuncAttr') { a.ref = buf[obj.off]; a.func = buf[obj.off + 4]; } // D3DCMP, 5 (GREATER) in every pack; bytes 1..3 are uninitialised
+  else if (obj.cls === 'i3BlendModeAttr') { a.src = buf[obj.off]; a.dst = buf[obj.off + 1]; } // D3DBLEND
   else if (obj.cls === 'i3MaterialAttr') {
     const c = (k) => [0, 1, 2, 3].map((i) => buf.readFloatLE(obj.off + k * 16 + i * 4));
     a.colors = [c(0), c(1), c(2), c(3)]; // 4 RGBA blocks (emissive?, ambient?, specular?, diffuse?) — unverified order
   }
   return a;
+}
+
+/** glTF alphaCutoff of a mesh state: the client keeps alpha > ref, so ref 0 still drops the empty texels. Ref 0 is also the
+ *  default without an i3AlphaFuncAttr (i3GfxDx i3RenderContext::SetDefaultRenderState: GREATER, 0). */
+export const alphaCutoff = (state) => Math.max(state.i3AlphaFuncAttr?.ref ?? 0, 0.5) / 255;
+
+/**
+ * glTF { alphaMode, alphaCutoff } of a mesh state, {} = opaque: a texture's alpha is transparency only under alpha test or blending.
+ * `blend` goes to material.extras: on a MASK material, the client also blends it (glTF has no mode for alpha test + blending +
+ * depth write); true = source alpha over, else its [src, dst] D3DBLEND factors.
+ */
+export function alphaState(state, hasAlpha) {
+  const blend = state.i3BlendEnableAttr?.value === true, test = state.i3AlphaTestEnableAttr?.value === true;
+  if (!hasAlpha || !(blend || test)) return {};
+  const { src = 5, dst = 6 } = state.i3BlendModeAttr ?? {}, factors = src === 5 && dst === 6 ? null : [src, dst];
+  if (blend && (!test || state.i3ZWriteEnableAttr?.value === false)) return { alphaMode: 'BLEND', ...(factors && { blend: factors }) };
+  return { alphaMode: 'MASK', alphaCutoff: alphaCutoff(state), ...(blend && { blend: factors ?? true }) };
 }
 
 // Walk the scene graph from its root(s) and collect static triangle meshes.

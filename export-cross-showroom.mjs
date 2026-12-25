@@ -29,7 +29,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePack, carveNamed, decodeContent } from './i3pack/unpack.mjs';
 import { readI3R2 } from './i3r2/i3r2.mjs';
-import { collectMeshes, meshIndices, readNode, mul } from './i3r2/scene.mjs';
+import { alphaState, collectMeshes, meshIndices, readNode, mul } from './i3r2/scene.mjs';
 import { GLB, checkGLB, readI3IB, decodeI3IB, stem } from './i3r2/skin-glb.mjs';
 import { readTransformSequence } from './i3r2/skin-anim.mjs';
 import { encodePNG } from './lib/png.mjs';
@@ -117,16 +117,14 @@ function exportScene(files, log) {
     const bt = st.i3TextureEnableAttr?.value !== false ? texture(st.i3TextureBindAttr) : null;
     const lt = st.i3LuxMapEnableAttr?.value !== false ? texture(st.i3LuxMapBindAttr) : null;
     const lighting = st.i3LightingEnableAttr?.value !== false;
-    const alphaTest = st.i3AlphaTestEnableAttr?.value === true;
-    const alphaMode = bt?.hasAlpha ? (alphaTest || !st.i3BlendEnableAttr?.value ? 'MASK' : 'BLEND') : 'OPAQUE';
-    const cutoff = st.i3AlphaFuncAttr ? Math.max(0.05, Math.min(0.95, (st.i3AlphaFuncAttr.ref || 128) / 255)) : 0.5;
-    const key = [bt?.index, lt?.index, alphaMode, cutoff, lighting].join('|');
+    const { blend, ...alpha } = alphaState(st, bt?.hasAlpha);
+    const key = JSON.stringify([bt?.index, lt?.index, lighting, alpha, blend]);
     if (!matIdx.has(key)) {
       const mat = { name: (bt ? J.images[J.textures[bt.index].source].name : 'untextured') + (lt ? '+lm' : ''), pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 1 }, extras: { lighting } };
       if (bt) mat.pbrMetallicRoughness.baseColorTexture = { index: bt.index, texCoord: 0 };
       if (lt) { mat.occlusionTexture = { index: lt.index, texCoord: 1 }; mat.extras.lightMap = { index: lt.index, texCoord: 1 }; }
-      if (alphaMode !== 'OPAQUE') mat.alphaMode = alphaMode;
-      if (alphaMode === 'MASK') mat.alphaCutoff = cutoff;
+      Object.assign(mat, alpha);
+      if (blend) mat.extras.blend = blend;
       J.materials.push(mat);
       matIdx.set(key, J.materials.length - 1);
     }
@@ -160,7 +158,7 @@ function exportScene(files, log) {
     J.meshes.push({ name: m.name, primitives: [{ attributes, indices: G.accessor(nv < 65536 ? Uint16Array.from(local) : local, 'SCALAR', 34963), material: matIdx.get(key), mode: 4 }] });
     J.scenes[0].nodes.push(G.node({ name: m.name.split('/').pop(), mesh: J.meshes.length - 1 }));
     tris += local.length / 3;
-    log(`  mesh ${m.name}: ${local.length / 3} tris, tex ${bt ? J.images[J.textures[bt.index].source].name : '-'}${lt ? ' + lux ' + J.images[J.textures[lt.index].source].name : ''}, lighting ${lighting}, ${alphaMode}`);
+    log(`  mesh ${m.name}: ${local.length / 3} tris, tex ${bt ? J.images[J.textures[bt.index].source].name : '-'}${lt ? ' + lux ' + J.images[J.textures[lt.index].source].name : ''}, lighting ${lighting}, ${alpha.alphaMode ?? 'OPAQUE'}`);
   }
   J.extras = { source: 'PBCross UI_Showroom.i3Pack:Gui/Showroom/Gunshowcaseroom_Lighting.i3s', axes: 'i3 world = three.js (tools/AXES.md)' };
   const glb = path.join(OUT, 'showroom.glb');

@@ -21,6 +21,7 @@
 //
 // Lightmaps (i3LuxMapBindAttr) are bound as occlusionTexture{texCoord:1} and repeated in
 // material.extras.lightMap = { index, texCoord: 1 } so the app can use them as a three.js lightMap.
+// material.extras.blend: true or [src, dst] D3DBLEND factors, see alphaState in i3r2/scene.mjs.
 //
 // I3IB layout (60-byte header, then the path, then the mip chain, largest first):
 //   +0 'I3IB'  +6 u16 width  +8 u16 height  +10 u32 format  +24 u16 mipCount  +26 u16 pathLen  +60 path
@@ -33,7 +34,7 @@ import path from 'node:path';
 
 import { fileURLToPath } from 'node:url';
 import { scanI3R2 } from './i3r2/i3r2.mjs';
-import { collectMeshes, meshIndices } from './i3r2/scene.mjs';
+import { alphaState, collectMeshes, meshIndices } from './i3r2/scene.mjs';
 import { readI3IB, decodeI3IB, normPath, stem, tableI3IBs } from './i3r2/skin-glb.mjs';
 import { encodePNG } from './lib/png.mjs';
 
@@ -326,18 +327,15 @@ export function exportVisual(mapName, { packDir = clientPath('Pack'), outRoot = 
     if (!bt) stats.noTexture++;
     const cullAttr = st.i3FaceCullModeAttr ? d[file.byId.get(st.i3FaceCullModeAttr.id).off] : null; // D3DCULL: 1 none, 2 cw, 3 ccw
     const doubleSided = cullAttr === 1;
-    const blend = st.i3BlendEnableAttr?.value === true;
-    const alphaTest = st.i3AlphaTestEnableAttr?.value === true;
-    const alphaMode = bt?.hasAlpha ? (blend && !alphaTest ? 'BLEND' : 'MASK') : 'OPAQUE';
-    const cutoff = st.i3AlphaFuncAttr ? Math.max(0.05, Math.min(0.95, (st.i3AlphaFuncAttr.ref || 128) / 255)) : 0.5;
-    const key = [bt?.index, lt?.index, alphaMode, doubleSided, cutoff].join('|');
+    const { blend, ...alpha } = alphaState(st, bt?.hasAlpha);
+    const key = JSON.stringify([bt?.index, lt?.index, doubleSided, alpha, blend]);
     if (!matIndex.has(key)) {
       const texName = base ? (base.srcPath ? stem(base.srcPath) : base.guessName || 'tex') : 'untextured';
       const mat = { name: texName + (lt ? '+lm' : ''), pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 1 }, extras: {} };
       if (bt) mat.pbrMetallicRoughness.baseColorTexture = { index: bt.index, texCoord: 0 };
       if (lt) { mat.occlusionTexture = { index: lt.index, texCoord: 1 }; mat.extras.lightMap = { index: lt.index, texCoord: 1 }; }
-      if (alphaMode !== 'OPAQUE') mat.alphaMode = alphaMode;
-      if (alphaMode === 'MASK') mat.alphaCutoff = cutoff;
+      Object.assign(mat, alpha);
+      if (blend) mat.extras.blend = blend;
       if (doubleSided) mat.doubleSided = true;
       if (!Object.keys(mat.extras).length) delete mat.extras;
       J.materials.push(mat);

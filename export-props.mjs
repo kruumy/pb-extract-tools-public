@@ -49,7 +49,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { parsePack, decodeContent, readI3R2Header } from './i3pack/unpack.mjs';
 import { readI3R2, scanI3R2 } from './i3r2/i3r2.mjs';
-import { collectMeshes, meshIndices, readNode, readAttr, mul } from './i3r2/scene.mjs';
+import { alphaState, collectMeshes, meshIndices, readNode, readAttr, mul } from './i3r2/scene.mjs';
 import { readI3IB, decodeI3IB, stem, normPath, checkGLB } from './i3r2/skin-glb.mjs';
 import { readI3Animations } from './i3r2/skin-anim.mjs';
 import { encodePNG } from './lib/png.mjs';
@@ -662,19 +662,14 @@ function exportModel(id, ent, texFor, { log, clips = { named: [], folder: [] } }
     const bt = texOn ? texture(stateTex(d, file, st.i3TextureBindAttr)) : null;
     const lt = luxOn ? texture(stateTex(d, file, st.i3LuxMapBindAttr)) : null;
     const cull = st.i3FaceCullModeAttr ? d[file.byId.get(st.i3FaceCullModeAttr.id).off] : null; // D3DCULL 1 = none
-    const blend = st.i3BlendEnableAttr?.value === true, alphaTest = st.i3AlphaTestEnableAttr?.value === true;
-    // blending wins: alpha test without an i3AlphaFuncAttr is D3D's default ALPHAFUNC ALWAYS (glass: blend + test on,
-    // ZWrite off); MASK only for alpha test alone or test with an explicit AlphaFunc and no blend
-    const alphaMode = bt?.hasAlpha ? (blend ? 'BLEND' : 'MASK') : 'OPAQUE';
-    void alphaTest;
-    const cutoff = st.i3AlphaFuncAttr ? Math.max(0.05, Math.min(0.95, (st.i3AlphaFuncAttr.ref || 128) / 255)) : 0.5;
-    const key = [bt?.index, lt?.index, alphaMode, cull === 1, cutoff].join('|');
+    const { blend, ...alpha } = alphaState(st, bt?.hasAlpha);
+    const key = JSON.stringify([bt?.index, lt?.index, cull === 1, alpha, blend]);
     if (!matIdx.has(key)) {
       const mat = { name: (bt ? J.images[J.textures[bt.index].source].name : 'untextured') + (lt ? '+lm' : ''), pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 1 } };
       if (bt) mat.pbrMetallicRoughness.baseColorTexture = { index: bt.index, texCoord: 0 };
       if (lt) { mat.occlusionTexture = { index: lt.index, texCoord: 1 }; mat.extras = { lightMap: { index: lt.index, texCoord: 1 } }; }
-      if (alphaMode !== 'OPAQUE') mat.alphaMode = alphaMode;
-      if (alphaMode === 'MASK') mat.alphaCutoff = cutoff;
+      Object.assign(mat, alpha);
+      if (blend) mat.extras = { ...mat.extras, blend };
       if (cull === 1) mat.doubleSided = true;
       J.materials.push(mat);
       matIdx.set(key, J.materials.length - 1);

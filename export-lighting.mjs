@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readI3R2, scanI3R2 } from './i3r2/i3r2.mjs';
+import { readAttr } from './i3r2/scene.mjs';
 import { parsePack, decodeContent } from './i3pack/unpack.mjs';
 
 const MAPS_DIR = assetPath('maps');
@@ -156,8 +157,8 @@ function readWorld(files) {
       const mats = r.objects.filter((o) => o.cls === 'i3MaterialAttr' && o.size >= 68).map((o) => ({
         ambient: rgba(b, o.off), diffuse: rgba(b, o.off + 16), specular: rgba(b, o.off + 32), emissive: rgba(b, o.off + 48), shininess: f32(b, o.off + 64),
       }));
-      const af = r.objects.find((o) => o.cls === 'i3AlphaFuncAttr');
-      return { file: f.name, fog, materials: mats, alphaFunc: af ? { ref: b[af.off], func: b[af.off + 4] } : null };
+      const afo = r.objects.find((o) => o.cls === 'i3AlphaFuncAttr'), af = afo && readAttr(b, afo, r);
+      return { file: f.name, fog, materials: mats, alphaFunc: af ? { ref: af.ref, func: af.func } : null };
     }
   }
   return null;
